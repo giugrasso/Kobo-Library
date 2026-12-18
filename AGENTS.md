@@ -22,6 +22,8 @@ non testée sur une vraie Clara BW ne doit pas être présentée comme disponibl
 - Le code applicatif reste minimal : `App.xaml` → `MainWindow` en code-behind
   (pas encore de MVVM, même si c'est la cible), `Models/`,
   `Services/LibraryService.cs`, `Services/Epub/EpubService.cs`,
+  `Services/BookQuery.cs` (filtre/tri/regroupement purs, testable — l'UI ne
+  fait que mapper les textes des ComboBox),
   `Data/LibraryDatabase.cs` + `Data/BookRepository.cs` (SQLite via
   `Microsoft.Data.Sqlite`), `BookDetailWindow` (fiche ouvrage) et
   `Converters/CoverPathToImageConverter.cs`. Ne pas inventer de couches
@@ -46,9 +48,10 @@ désactiver le nullable pour les faire disparaître.
 
 ## Pièges vérifiés dans le code
 
-- `MainWindow.RefreshView()` trie en comparant le texte exact des entrées de
-  `SortCombo` (« Auteur (A-Z) », « Récemment ajouté ») : renommer un item du
-  XAML casse silencieusement le tri.
+- `MainWindow.RefreshView()` trie et regroupe en comparant le texte exact des
+  entrées de `SortCombo` (« Auteur (A-Z) », « Récemment ajouté ») et de
+  `GroupCombo` (« Par auteur », « Par série ») via `ParseSort`/`ParseGrouping` :
+  renommer un item du XAML casse silencieusement le tri/le regroupement.
 - L'import n'écrase jamais un fichier existant : renommage automatique en
   ` (2)`, ` (3)`… dans `LibraryService.ImportEpub`. Conserver ce comportement.
 - Les href du manifeste OPF sont relatifs à l'emplacement du fichier OPF lui-même
@@ -89,8 +92,8 @@ désactiver le nullable pour les faire disparaître.
 
 ## Roadmap
 
-Étapes 1 (métadonnées OPF + couvertures), 2 (persistance SQLite) et 3 (fiche
-ouvrage + édition des métadonnées, schéma SQLite v2 avec colonne `isbn`)
-terminées et testées (36 tests). Voir « Prochaines étapes » du `README.md` :
-organisation Auteur/Série/Tome → fournisseurs → Kobo. Ne pas traiter ces
-étapes comme déjà faites.
+Étapes 1 (métadonnées OPF + couvertures), 2 (persistance SQLite), 3 (fiche
+ouvrage + édition des métadonnées, schéma SQLite v2 avec colonne `isbn`) et
+4 (vue regroupée par auteur/série, `BookQuery` + `BookGroup`) terminées et
+testées (50 tests). Voir « Prochaines étapes » du `README.md` : fournisseurs
+de métadonnées → Kobo. Ne pas traiter ces étapes comme déjà faites.

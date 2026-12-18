@@ -1,0 +1,118 @@
+using KoboLibrary.Models;
+
+namespace KoboLibrary.Services;
+
+/// <summary>Tri proposé dans la barre d'outils.</summary>
+public enum BookSort
+{
+    Title,
+    Author,
+    RecentlyAdded
+}
+
+/// <summary>Regroupement proposé pour la grille.</summary>
+public enum BookGrouping
+{
+    None,
+    Author,
+    Series
+}
+
+/// <summary>
+/// Requêtes pures sur la collection d'ouvrages (filtre, tri, regroupement),
+/// sans UI ni SQLite — testables indépendamment. MainWindow ne fait que
+/// mapper les textes des ComboBox vers ces énumérations.
+/// </summary>
+public static class BookQuery
+{
+    /// <summary>Nom du groupe qui reçoit les livres sans série connue (toujours en dernier).</summary>
+    public const string NoSeriesGroupName = "Hors série";
+
+    /// <summary>Nom du groupe qui reçoit les livres sans auteur connu (toujours en dernier).</summary>
+    public const string UnknownAuthorGroupName = "Auteur inconnu";
+
+    /// <summary>Conserve les livres dont le titre ou l'auteur contient la recherche (insensible à la casse).</summary>
+    public static IEnumerable<Book> Filter(IEnumerable<Book> books, string? search)
+    {
+        ArgumentNullException.ThrowIfNull(books);
+        if (string.IsNullOrWhiteSpace(search))
+            return books;
+
+        return books.Where(b => b.Title.Contains(search, StringComparison.OrdinalIgnoreCase)
+                             || b.Author.Contains(search, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>Applique le tri choisi ; « Récemment ajouté » = du plus récent au plus ancien.</summary>
+    public static IOrderedEnumerable<Book> Sort(IEnumerable<Book> books, BookSort sort)
+    {
+        ArgumentNullException.ThrowIfNull(books);
+        return sort switch
+        {
+            BookSort.Author => books
+                .OrderBy(b => b.Author, StringComparer.CurrentCulture)
+                .ThenBy(b => b.Title, StringComparer.CurrentCulture),
+            BookSort.RecentlyAdded => books.OrderByDescending(b => b.DateAdded),
+            _ => books.OrderBy(b => b.Title, StringComparer.CurrentCulture)
+        };
+    }
+
+    /// <summary>
+    /// Répartit les livres (déjà triés) en groupes. Les groupes sont triés
+    /// alphabétiquement (insensible à la casse) ; le groupe de repli
+    /// (« Hors série » / « Auteur inconnu ») termine toujours la liste.
+    /// Dans un groupe de séries, les livres suivent l'ordre de lecture
+    /// (numéro de tome numérique d'abord, puis titre) quel que soit le tri global.
+    /// Sans regroupement : un groupe unique, sans en-tête.
+    /// </summary>
+    public static List<BookGroup> Group(IEnumerable<Book> books, BookGrouping grouping)
+    {
+        ArgumentNullException.ThrowIfNull(books);
+        var list = books.ToList();
+
+        if (grouping == BookGrouping.None)
+            return list.Count == 0 ? [] : [new BookGroup { Books = list, ShowHeader = false }];
+
+        if (list.Count == 0)
+            return [];
+
+        bool estSerie = grouping == BookGrouping.Series;
+        string repli = estSerie ? NoSeriesGroupName : UnknownAuthorGroupName;
+
+        Func<Book, string> cle = estSerie
+            ? b => string.IsNullOrWhiteSpace(b.Series) ? repli : b.Series.Trim()
+            : b => string.IsNullOrWhiteSpace(b.Author) ? repli : b.Author.Trim();
+
+        var groups = new List<BookGroup>();
+        foreach (var groupe in list.GroupBy(cle, StringComparer.OrdinalIgnoreCase))
+        {
+            if (groupe.Key == repli)
+                continue; // réajouté en dernier, après les noms alphabétiques
+
+            groups.Add(new BookGroup
+            {
+                Name = groupe.Key,
+                Books = estSerie ? OrdreDeLecture(groupe) : groupe.ToList()
+            });
+        }
+
+        groups.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+
+        var replis = list.Where(b => string.IsNullOrWhiteSpace(estSerie ? b.Series : b.Author)).ToList();
+        if (replis.Count > 0)
+            groups.Add(new BookGroup
+            {
+                Name = repli,
+                Books = estSerie ? OrdreDeLecture(replis) : replis
+            });
+
+        return groups;
+    }
+
+    /// <summary>Ordre de lecture d'un groupe de séries : tome numérique croissant
+    /// (les tome non numériques ou vides viennent après, triés par titre).</summary>
+    private static List<Book> OrdreDeLecture(IEnumerable<Book> livres) =>
+        livres
+            .OrderBy(livre => int.TryParse(livre.VolumeNumber, out var tome) ? tome : int.MaxValue)
+            .ThenBy(livre => livre.Title, StringComparer.CurrentCulture)
+            .ToList();
+}

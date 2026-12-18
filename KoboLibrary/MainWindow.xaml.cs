@@ -2,6 +2,7 @@ using System.IO;
 using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using Microsoft.Win32;
 using KoboLibrary.Models;
 using KoboLibrary.Services;
@@ -15,10 +16,15 @@ public partial class MainWindow : Window
     private readonly EpubService _epub = new();
     private readonly ObservableCollection<Book> _books = new();
 
+    // Style des boutons de navigation « ORGANISATION » de la sidebar.
+    private static readonly Brush NavActiveBackground =
+        (Brush)new BrushConverter().ConvertFromString("#20384A")!;
+    private static readonly Brush NavActiveForeground =
+        (Brush)new BrushConverter().ConvertFromString("#8FD2FA")!;
+
     public MainWindow()
     {
         InitializeComponent();
-        BooksItems.ItemsSource = _books;
         LibraryPathText.Text = $"Bibliothèque : {_library.LibraryRoot}";
         LoadPersistedBooks();
         RefreshView();
@@ -193,29 +199,64 @@ public partial class MainWindow : Window
         if (IsInitialized) RefreshView();
     }
 
+    private void GroupCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!IsInitialized) return;
+        SyncNavigationButtons();
+        RefreshView();
+    }
+
+    // Les boutons « ORGANISATION » de la sidebar pilotent le regroupement de la grille.
+    private void AllBooksNavButton_Click(object sender, RoutedEventArgs e) => GroupCombo.SelectedIndex = 0;
+    private void AuthorsNavButton_Click(object sender, RoutedEventArgs e) => GroupCombo.SelectedIndex = 1;
+    private void SeriesNavButton_Click(object sender, RoutedEventArgs e) => GroupCombo.SelectedIndex = 2;
+
+    /// <summary>Aligne l'apparence des boutons de navigation sur le regroupement sélectionné.</summary>
+    private void SyncNavigationButtons()
+    {
+        SetNavButtonStyle(AllBooksNavButton, GroupCombo.SelectedIndex == 0);
+        SetNavButtonStyle(AuthorsNavButton, GroupCombo.SelectedIndex == 1);
+        SetNavButtonStyle(SeriesNavButton, GroupCombo.SelectedIndex == 2);
+    }
+
+    private void SetNavButtonStyle(Button button, bool active)
+    {
+        button.Background = active ? NavActiveBackground : Brushes.Transparent;
+        button.Foreground = active ? NavActiveForeground : (Brush)FindResource("TextBrush");
+    }
+
     private void RefreshView()
     {
-        if (BooksItems is null) return;
+        if (GroupsItems is null) return;
 
-        IEnumerable<Book> query = _books;
         var search = SearchBox?.Text?.Trim();
-        if (!string.IsNullOrWhiteSpace(search))
-            query = query.Where(b => b.Title.Contains(search, StringComparison.OrdinalIgnoreCase)
-                                  || b.Author.Contains(search, StringComparison.OrdinalIgnoreCase));
+        var sort = ParseSort((SortCombo?.SelectedItem as ComboBoxItem)?.Content?.ToString());
+        var grouping = ParseGrouping((GroupCombo?.SelectedItem as ComboBoxItem)?.Content?.ToString());
 
-        var sort = (SortCombo?.SelectedItem as ComboBoxItem)?.Content?.ToString();
-        query = sort switch
-        {
-            "Auteur (A-Z)" => query.OrderBy(b => b.Author).ThenBy(b => b.Title),
-            "Récemment ajouté" => query.Reverse(),
-            _ => query.OrderBy(b => b.Title)
-        };
+        var groups = BookQuery.Group(BookQuery.Sort(BookQuery.Filter(_books, search), sort), grouping);
 
-        var results = query.ToList();
-        BooksItems.ItemsSource = results;
+        GroupsItems.ItemsSource = groups;
         BookCountText.Text = $"VOTRE COLLECTION  ·  {_books.Count} LIVRE(S)";
-        UpdateEmptyState(results.Count, search);
+        UpdateEmptyState(groups.Sum(g => g.Books.Count), search);
     }
+
+    /// <summary>Mappe le texte affiché vers le tri. Couplage volontaire avec le
+    /// XAML : renommer un <see cref="ComboBoxItem"/> de SortCombo casse le tri
+    /// silencieusement (voir AGENTS.md).</summary>
+    private static BookSort ParseSort(string? text) => text switch
+    {
+        "Auteur (A-Z)" => BookSort.Author,
+        "Récemment ajouté" => BookSort.RecentlyAdded,
+        _ => BookSort.Title
+    };
+
+    /// <summary>Mappe le texte affiché vers le regroupement (même couplage XAML que ParseSort).</summary>
+    private static BookGrouping ParseGrouping(string? text) => text switch
+    {
+        "Par auteur" => BookGrouping.Author,
+        "Par série" => BookGrouping.Series,
+        _ => BookGrouping.None
+    };
 
     /// <summary>Affiche un message d'aide quand aucun livre n'est visible.</summary>
     private void UpdateEmptyState(int visibleCount, string? search)

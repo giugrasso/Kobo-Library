@@ -7,6 +7,55 @@
         WindowStartupLocation="CenterScreen">
     <Window.Resources>
         <conv:CoverPathToImageConverter x:Key="CoverToImageConverter"/>
+        <BooleanToVisibilityConverter x:Key="BoolToVisibility"/>
+
+        <!-- Vignette livre : utilisée par la grille, plate ou regroupée. -->
+        <DataTemplate x:Key="BookCardTemplate">
+            <Border Width="155" Margin="0,0,22,25" Background="#1A1F28" CornerRadius="8"
+                    Padding="10" ToolTip="Double-clic : ouvrir la fiche&#x0a;Clic droit : actions sur le livre"
+                    PreviewMouseLeftButtonDown="BookCard_PreviewMouseLeftButtonDown">
+                <Border.ContextMenu>
+                    <ContextMenu>
+                        <MenuItem Header="Ouvrir la fiche…"
+                                  Click="OpenBookDetailMenuItem_Click"/>
+                        <Separator/>
+                        <MenuItem Header="Supprimer de la bibliothèque…"
+                                  Click="DeleteBookMenuItem_Click"/>
+                    </ContextMenu>
+                </Border.ContextMenu>
+                <StackPanel>
+                    <Border Height="205" Background="#283443" CornerRadius="5">
+                        <Grid>
+                            <TextBlock Text="{Binding Initials}" FontSize="34" FontWeight="Light"
+                                       Foreground="#8FA9BF" HorizontalAlignment="Center"
+                                       VerticalAlignment="Center"/>
+                            <Image Source="{Binding CoverPath, Converter={StaticResource CoverToImageConverter}}"
+                                   Stretch="Uniform">
+                                <Image.Style>
+                                    <Style TargetType="Image">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasCover}" Value="False">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Image.Style>
+                            </Image>
+                            <TextBlock Text="EPUB" FontSize="9" Foreground="#AAB8C6"
+                                       HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                       Margin="0,0,8,7"/>
+                        </Grid>
+                    </Border>
+                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="12"
+                               Margin="2,10,2,0" TextTrimming="CharacterEllipsis"
+                               ToolTip="{Binding Title}"/>
+                    <TextBlock Text="{Binding Author}" Foreground="{StaticResource MutedBrush}"
+                               FontSize="11" Margin="2,4,2,0" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock Text="{Binding SeriesLabel}" Foreground="#66C0F4" FontSize="10"
+                               Margin="2,5,2,0" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
     </Window.Resources>
     <Grid>
         <Grid.ColumnDefinitions>
@@ -33,8 +82,9 @@
                 <StackPanel Margin="12,8,12,0">
                     <TextBlock Text="BIBLIOTHÈQUE" Foreground="{StaticResource MutedBrush}" FontSize="10"
                                FontWeight="Bold" Margin="12,8,0,10"/>
-                    <Button Content="▦   Tous les livres" HorizontalContentAlignment="Left"
-                            Background="#20384A" Foreground="#8FD2FA" Margin="0,0,0,5"/>
+                    <Button x:Name="AllBooksNavButton" Content="▦   Tous les livres" HorizontalContentAlignment="Left"
+                            Background="#20384A" Foreground="#8FD2FA" Margin="0,0,0,5"
+                            Click="AllBooksNavButton_Click"/>
                     <Button Content="◷   Récemment ajoutés" HorizontalContentAlignment="Left"
                             Background="Transparent" Margin="0,0,0,5"/>
                     <Button Content="♡   Favoris" HorizontalContentAlignment="Left"
@@ -42,8 +92,10 @@
 
                     <TextBlock Text="ORGANISATION" Foreground="{StaticResource MutedBrush}" FontSize="10"
                                FontWeight="Bold" Margin="12,8,0,10"/>
-                    <Button Content="▤   Auteurs" HorizontalContentAlignment="Left" Background="Transparent" Margin="0,0,0,5"/>
-                    <Button Content="▥   Séries" HorizontalContentAlignment="Left" Background="Transparent" Margin="0,0,0,5"/>
+                    <Button x:Name="AuthorsNavButton" Content="▤   Auteurs" HorizontalContentAlignment="Left"
+                            Background="Transparent" Margin="0,0,0,5" Click="AuthorsNavButton_Click"/>
+                    <Button x:Name="SeriesNavButton" Content="▥   Séries" HorizontalContentAlignment="Left"
+                            Background="Transparent" Margin="0,0,0,5" Click="SeriesNavButton_Click"/>
                 </StackPanel>
 
                 <Border DockPanel.Dock="Bottom" Background="#1B2029" CornerRadius="8" Margin="14" Padding="12">
@@ -83,7 +135,8 @@
             <Grid Grid.Row="1" Margin="0,28,0,20">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="220"/>
+                    <ColumnDefinition Width="200"/>
+                    <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <TextBlock x:Name="BookCountText" Text="VOTRE COLLECTION  ·  0 LIVRE"
@@ -93,7 +146,14 @@
                          Background="#202630" Foreground="{StaticResource TextBrush}" BorderThickness="0"
                          VerticalContentAlignment="Center" TextChanged="SearchBox_TextChanged"
                          ToolTip="Rechercher un titre ou un auteur"/>
-                <ComboBox x:Name="SortCombo" Grid.Column="2" Width="145" Height="36" Margin="10,0,0,0"
+                <ComboBox x:Name="GroupCombo" Grid.Column="2" Width="170" Height="36" Margin="10,0,0,0"
+                          Background="#202630" Foreground="#202630" SelectionChanged="GroupCombo_SelectionChanged"
+                          ToolTip="Regrouper la grille par auteur ou par série">
+                    <ComboBoxItem Content="Sans groupement" IsSelected="True"/>
+                    <ComboBoxItem Content="Par auteur"/>
+                    <ComboBoxItem Content="Par série"/>
+                </ComboBox>
+                <ComboBox x:Name="SortCombo" Grid.Column="3" Width="145" Height="36" Margin="10,0,0,0"
                           Background="#202630" Foreground="#202630" SelectionChanged="SortCombo_SelectionChanged">
                     <ComboBoxItem Content="Titre (A-Z)" IsSelected="True"/>
                     <ComboBoxItem Content="Auteur (A-Z)"/>
@@ -102,58 +162,30 @@
             </Grid>
 
             <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
-                <ItemsControl x:Name="BooksItems">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <WrapPanel Orientation="Horizontal"/>
-                        </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
+                <!-- Grille regroupée : un bloc par auteur/série, ou bloc unique
+                     sans en-tête quand le regroupement est désactivé. -->
+                <ItemsControl x:Name="GroupsItems">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                            <Border Width="155" Margin="0,0,22,25" Background="#1A1F28" CornerRadius="8"
-                                    Padding="10" ToolTip="Double-clic : ouvrir la fiche&#x0a;Clic droit : actions sur le livre"
-                                    PreviewMouseLeftButtonDown="BookCard_PreviewMouseLeftButtonDown">
-                                <Border.ContextMenu>
-                                    <ContextMenu>
-                                        <MenuItem Header="Ouvrir la fiche…"
-                                                  Click="OpenBookDetailMenuItem_Click"/>
-                                        <Separator/>
-                                        <MenuItem Header="Supprimer de la bibliothèque…"
-                                                  Click="DeleteBookMenuItem_Click"/>
-                                    </ContextMenu>
-                                </Border.ContextMenu>
-                                <StackPanel>
-                                    <Border Height="205" Background="#283443" CornerRadius="5">
-                                        <Grid>
-                                            <TextBlock Text="{Binding Initials}" FontSize="34" FontWeight="Light"
-                                                       Foreground="#8FA9BF" HorizontalAlignment="Center"
-                                                       VerticalAlignment="Center"/>
-                                            <Image Source="{Binding CoverPath, Converter={StaticResource CoverToImageConverter}}"
-                                                   Stretch="Uniform">
-                                                <Image.Style>
-                                                    <Style TargetType="Image">
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding HasCover}" Value="False">
-                                                                <Setter Property="Visibility" Value="Collapsed"/>
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </Image.Style>
-                                            </Image>
-                                            <TextBlock Text="EPUB" FontSize="9" Foreground="#AAB8C6"
-                                                       HorizontalAlignment="Right" VerticalAlignment="Bottom"
-                                                       Margin="0,0,8,7"/>
-                                        </Grid>
-                                    </Border>
-                                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="12"
-                                               Margin="2,10,2,0" TextTrimming="CharacterEllipsis"
-                                               ToolTip="{Binding Title}"/>
-                                    <TextBlock Text="{Binding Author}" Foreground="{StaticResource MutedBrush}"
-                                               FontSize="11" Margin="2,4,2,0" TextTrimming="CharacterEllipsis"/>
-                                    <TextBlock Text="{Binding SeriesLabel}" Foreground="#66C0F4" FontSize="10"
-                                               Margin="2,5,2,0" TextTrimming="CharacterEllipsis"/>
+                            <StackPanel Margin="0,0,0,8">
+                                <StackPanel Orientation="Horizontal" Margin="2,4,0,14"
+                                            Visibility="{Binding ShowHeader, Converter={StaticResource BoolToVisibility}}">
+                                    <TextBlock Text="{Binding Name}" FontSize="17" FontWeight="Bold"
+                                               MaxWidth="700" TextTrimming="CharacterEllipsis"
+                                               ToolTip="{Binding Name}"/>
+                                    <TextBlock Text="{Binding CountLabel}" Foreground="{StaticResource MutedBrush}"
+                                               FontSize="11" FontWeight="Bold" VerticalAlignment="Bottom"
+                                               Margin="12,0,0,3"/>
                                 </StackPanel>
-                            </Border>
+                                <ItemsControl ItemsSource="{Binding Books}"
+                                              ItemTemplate="{StaticResource BookCardTemplate}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <WrapPanel Orientation="Horizontal"/>
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                </ItemsControl>
+                            </StackPanel>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>

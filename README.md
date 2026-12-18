@@ -38,6 +38,11 @@ dotnet test   # exécute les tests de KoboLibrary.Tests
   sont enregistrées dans la base SQLite ; le fichier EPUB d'origine n'est
   jamais modifié. Extraction de l'ISBN depuis l'OPF quand il est explicitement
   déclaré (`dc:identifier` avec scheme ISBN), sinon saisie manuelle.
+- Vue regroupée : la grille se regroupe par auteur ou par série (ComboBox en
+  barre d'outils, ou boutons « Tous les livres / Auteurs / Séries » de la
+  sidebar). Les livres sans série connue vont dans « Hors série », toujours
+  en dernier ; dans une série, les livres suivent l'ordre de lecture
+  (numéro de tome, puis titre).
 
 ## Limites de ce prototype
 - Les auteurs et séries ne sont pas encore normalisés (texte brut en base),
@@ -46,7 +51,6 @@ dotnet test   # exécute les tests de KoboLibrary.Tests
 - Aucun accès à la Kobo ni modification de `KoboReader.sqlite` à ce stade.
 
 ## Prochaines étapes
-1. Organisation de la collection par Auteur/Série/Tome (vues regroupées).
-2. Ajouter les fournisseurs de métadonnées via des API officielles
+1. Ajouter les fournisseurs de métadonnées via des API officielles
    (Google Books, Open Library).
-3. Implémenter une synchronisation Kobo avec sauvegarde préalable de la base SQLite.
+2. Implémenter une synchronisation Kobo avec sauvegarde préalable de la base SQLite.
