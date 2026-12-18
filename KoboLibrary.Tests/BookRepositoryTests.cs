@@ -27,6 +27,7 @@ public class BookRepositoryTests : IDisposable
         Author = "Auteur Test",
         Series = "Série Test",
         VolumeNumber = "2",
+        Isbn = "9782075123456",
         Identifier = "urn:uuid:test",
         Language = "fr",
         Publisher = "Éditeur Test",
@@ -53,6 +54,7 @@ public class BookRepositoryTests : IDisposable
         Assert.Equal("Auteur Test", loaded.Author);
         Assert.Equal("Série Test", loaded.Series);
         Assert.Equal("2", loaded.VolumeNumber);
+        Assert.Equal("9782075123456", loaded.Isbn);
         Assert.Equal("urn:uuid:test", loaded.Identifier);
         Assert.Equal("fr", loaded.Language);
         Assert.Equal("Éditeur Test", loaded.Publisher);
@@ -143,14 +145,99 @@ public class BookRepositoryTests : IDisposable
     }
 
     [Fact]
-    public void LaBaseEstCreeEtMigreeALaVersion1()
+    public void UpdateEnregistreLesModificationsDeLaFiche()
+    {
+        var repository = CreateRepository();
+        var book = repository.Add(CreateBook("fiche.epub"));
+
+        book.Title = "Nouveau titre corrigé";
+        book.Series = "Série corrigée";
+        book.Isbn = "9782266123456";
+        book.Publisher = null;
+
+        var result = repository.Update(book);
+
+        Assert.True(result);
+        var loaded = Assert.Single(repository.GetAll());
+        Assert.Equal("Nouveau titre corrigé", loaded.Title);
+        Assert.Equal("Série corrigée", loaded.Series);
+        Assert.Equal("9782266123456", loaded.Isbn);
+        Assert.Null(loaded.Publisher);
+        // Le chemin du fichier n'est pas modifiable via la fiche.
+        Assert.Equal(book.FilePath, loaded.FilePath);
+    }
+
+    [Fact]
+    public void UpdateIdentifiantInvalideLeveInvalidOperationException()
+    {
+        var repository = CreateRepository();
+        var book = CreateBook("sans-id.epub");
+        book.Id = 0;
+
+        Assert.Throws<InvalidOperationException>(() => repository.Update(book));
+    }
+
+    [Fact]
+    public void MigrationDuneBaseVersion1AjouteLaColonneIsbn()
+    {
+        // Simule une bibliothèque créée avant la migration v2.
+        Directory.CreateDirectory(_tempDirectory);
+        using (var connection = new SqliteConnection($"Data Source={DatabasePath};Pooling=False"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                CREATE TABLE Books (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    file_path TEXT NOT NULL UNIQUE,
+                    title TEXT NOT NULL DEFAULT '',
+                    author TEXT NOT NULL DEFAULT '',
+                    series TEXT NOT NULL DEFAULT '',
+                    volume_number TEXT NOT NULL DEFAULT '',
+                    identifier TEXT,
+                    language TEXT,
+                    publisher TEXT,
+                    published_date TEXT,
+                    description TEXT,
+                    cover_path TEXT,
+                    date_added TEXT NOT NULL,
+                    date_modified TEXT NOT NULL
+                );
+                PRAGMA user_version = 1;
+                """;
+            command.ExecuteNonQuery();
+        }
+
+        var repository = CreateRepository(); // ouvre et migre la base
+
+        using (var connection = new LibraryDatabase(DatabasePath).CreateConnection())
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "PRAGMA user_version;";
+            Assert.Equal(2L, (long)command.ExecuteScalar()!);
+
+            command.CommandText = "PRAGMA table_info(Books);";
+            var colonnes = new List<string>();
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+                colonnes.Add(reader.GetString(1));
+            Assert.Contains("isbn", colonnes);
+        }
+
+        // La base migrée reste utilisable par le dépôt.
+        repository.Add(CreateBook("apres-migration.epub"));
+        Assert.Single(repository.GetAll());
+    }
+
+    [Fact]
+    public void LaBaseEstCreeEtMigreeALaDerniereVersion()
     {
         var database = new LibraryDatabase(DatabasePath);
         using (var connection = database.CreateConnection())
         {
             using var command = connection.CreateCommand();
             command.CommandText = "PRAGMA user_version;";
-            Assert.Equal(1L, (long)command.ExecuteScalar()!);
+            Assert.Equal(2L, (long)command.ExecuteScalar()!);
         }
 
         Assert.True(File.Exists(DatabasePath));

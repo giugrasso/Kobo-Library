@@ -32,13 +32,21 @@ dotnet test   # exécute les tests de KoboLibrary.Tests
 - Suppression d'un livre (clic droit sur la vignette) : avec confirmation,
   seul l'enregistrement en base est retiré — les fichiers EPUB et couvertures
   restent dans `Documents\KoboLibrary` (aucune perte de données).
+- Fiche ouvrage (double-clic sur la vignette ou clic droit → « Ouvrir la
+  fiche… ») : consultation et correction des métadonnées (titre, auteur,
+  série, tome, ISBN, langue, éditeur, date, description). Les corrections
+  sont enregistrées dans la base SQLite ; le fichier EPUB d'origine n'est
+  jamais modifié. Extraction de l'ISBN depuis l'OPF quand il est explicitement
+  déclaré (`dc:identifier` avec scheme ISBN), sinon saisie manuelle.
 
 ## Limites de ce prototype
-- Pas encore de fiche ouvrage ni d'édition des métadonnées ; les auteurs
-  et séries ne sont pas encore normalisés (texte brut en base).
+- Les auteurs et séries ne sont pas encore normalisés (texte brut en base),
+  et les corrections de la fiche ne sont pas encore réécrites dans une copie
+  de l'EPUB (ce sera fait à l'export/transfert).
 - Aucun accès à la Kobo ni modification de `KoboReader.sqlite` à ce stade.
 
 ## Prochaines étapes
-1. Ajouter un écran de correction des métadonnées et de gestion Auteur/Série/Tome.
-2. Ajouter les fournisseurs de métadonnées via des API officielles.
+1. Organisation de la collection par Auteur/Série/Tome (vues regroupées).
+2. Ajouter les fournisseurs de métadonnées via des API officielles
+   (Google Books, Open Library).
 3. Implémenter une synchronisation Kobo avec sauvegarde préalable de la base SQLite.

@@ -1,9 +1,13 @@
 <Window x:Class="KoboLibrary.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:conv="clr-namespace:KoboLibrary.Converters"
         Title="KoboLibrary" Height="820" Width="1320" MinHeight="650" MinWidth="1000"
         Background="{StaticResource BackgroundBrush}" Foreground="{StaticResource TextBrush}"
         WindowStartupLocation="CenterScreen">
+    <Window.Resources>
+        <conv:CoverPathToImageConverter x:Key="CoverToImageConverter"/>
+    </Window.Resources>
     <Grid>
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="235"/>
@@ -107,9 +111,13 @@
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
                             <Border Width="155" Margin="0,0,22,25" Background="#1A1F28" CornerRadius="8"
-                                    Padding="10" ToolTip="Clic droit : actions sur le livre">
+                                    Padding="10" ToolTip="Double-clic : ouvrir la fiche&#x0a;Clic droit : actions sur le livre"
+                                    PreviewMouseLeftButtonDown="BookCard_PreviewMouseLeftButtonDown">
                                 <Border.ContextMenu>
                                     <ContextMenu>
+                                        <MenuItem Header="Ouvrir la fiche…"
+                                                  Click="OpenBookDetailMenuItem_Click"/>
+                                        <Separator/>
                                         <MenuItem Header="Supprimer de la bibliothèque…"
                                                   Click="DeleteBookMenuItem_Click"/>
                                     </ContextMenu>
@@ -120,7 +128,8 @@
                                             <TextBlock Text="{Binding Initials}" FontSize="34" FontWeight="Light"
                                                        Foreground="#8FA9BF" HorizontalAlignment="Center"
                                                        VerticalAlignment="Center"/>
-                                            <Image Source="{Binding CoverPath}" Stretch="Uniform">
+                                            <Image Source="{Binding CoverPath, Converter={StaticResource CoverToImageConverter}}"
+                                                   Stretch="Uniform">
                                                 <Image.Style>
                                                     <Style TargetType="Image">
                                                         <Style.Triggers>

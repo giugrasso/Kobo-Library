@@ -114,6 +114,7 @@ public sealed class EpubService
 
         var (series, volume) = ReadSeries(metadata);
         var identifier = ReadIdentifier(package, metadata);
+        var isbn = ReadIsbn(metadata);
 
         byte[]? coverImage = null;
         string? coverMimeType = null;
@@ -148,6 +149,7 @@ public sealed class EpubService
             Series = NullIfEmpty(series),
             VolumeNumber = NullIfEmpty(volume),
             Identifier = NullIfEmpty(identifier),
+            Isbn = NullIfEmpty(isbn),
             Language = NullIfEmpty(language),
             Publisher = NullIfEmpty(publisher),
             PublishedDate = NullIfEmpty(publishedDate),
@@ -230,6 +232,30 @@ public sealed class EpubService
         // Convention EPUB 2 : id="cover"
         return items.FirstOrDefault(i =>
             string.Equals(i.Attribute("id")?.Value, "cover", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// ISBN : premier dc:identifier dont le scheme (attribut « scheme » EPUB 3
+    /// ou « opf:scheme » EPUB 2) mentionne ISBN. Aucune déviation par motif
+    /// dans le texte : un ISBN non explicitement déclaré reste à saisir à la main.
+    /// </summary>
+    private static string? ReadIsbn(XElement? metadata)
+    {
+        if (metadata is null) return null;
+
+        foreach (var identifier in metadata.Elements(DcNs + "identifier"))
+        {
+            var scheme = identifier.Attribute("scheme")?.Value
+                ?? identifier.Attribute(OpfNs + "scheme")?.Value;
+            if (scheme?.Contains("isbn", StringComparison.OrdinalIgnoreCase) != true)
+                continue;
+
+            var value = identifier.Value?.Trim();
+            if (!string.IsNullOrEmpty(value))
+                return value;
+        }
+
+        return null;
     }
 
     private static string? FirstText(XElement? parent, string localName)

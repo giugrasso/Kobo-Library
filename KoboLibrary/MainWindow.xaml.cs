@@ -137,6 +137,27 @@ public partial class MainWindow : Window
 
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e) => RefreshView();
 
+    private void OpenBookDetailMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { DataContext: Book book })
+            OpenBookDetail(book);
+    }
+
+    private void BookCard_PreviewMouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        // Border n'est pas un Control (pas de MouseDoubleClick) : on détecte
+        // le double-clic via ClickCount sur l'événement preview.
+        if (e.ClickCount == 2 && sender is FrameworkElement { DataContext: Book book })
+            OpenBookDetail(book);
+    }
+
+    private void OpenBookDetail(Book book)
+    {
+        var window = new BookDetailWindow(book, _library.Books) { Owner = this };
+        if (window.ShowDialog() == true)
+            RefreshView();
+    }
+
     /// <summary>Suppression d'un livre : confirmation explicite, seul l'enregistrement
     /// en base est retiré ; les fichiers EPUB et couverture restent sur le disque.</summary>
     private void DeleteBookMenuItem_Click(object sender, RoutedEventArgs e)

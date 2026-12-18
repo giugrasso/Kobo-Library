@@ -78,7 +78,29 @@ public sealed class LibraryDatabase
             }
         }
 
-        // Étapes futures : if (version < 2) { ... } avec incrémentation de user_version.
+        if (version < 2)
+        {
+            using var transaction = connection.BeginTransaction();
+            try
+            {
+                using (var command = connection.CreateCommand())
+                {
+                    command.Transaction = transaction;
+                    command.CommandText = "ALTER TABLE Books ADD COLUMN isbn TEXT;";
+                    command.ExecuteNonQuery();
+                }
+
+                SetUserVersion(connection, transaction, 2);
+                transaction.Commit();
+            }
+            catch
+            {
+                transaction.Rollback();
+                throw;
+            }
+        }
+
+        // Étapes futures : if (version < 3) { ... } avec incrémentation de user_version.
     }
 
     private static int ReadUserVersion(SqliteConnection connection)

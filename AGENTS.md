@@ -23,7 +23,9 @@ non testée sur une vraie Clara BW ne doit pas être présentée comme disponibl
   (pas encore de MVVM, même si c'est la cible), `Models/`,
   `Services/LibraryService.cs`, `Services/Epub/EpubService.cs`,
   `Data/LibraryDatabase.cs` + `Data/BookRepository.cs` (SQLite via
-  `Microsoft.Data.Sqlite`). Ne pas inventer de couches absentes.
+  `Microsoft.Data.Sqlite`), `BookDetailWindow` (fiche ouvrage) et
+  `Converters/CoverPathToImageConverter.cs`. Ne pas inventer de couches
+  absentes.
 - Racine de bibliothèque codée en dur dans `LibraryService.LibraryRoot`
   (`Documents\KoboLibrary`), créée au constructeur du service ; le
   constructeur accepte une racine optionnelle (utilisée par les tests).
@@ -59,6 +61,16 @@ désactiver le nullable pour les faire disparaître.
   pooling activé, Microsoft.Data.Sqlite garde la connexion ouverte après
   `Dispose`, ce qui verrouille `library.db` sur Windows (dossiers de test
   non supprimables, bibliothèque non déplaçable). Ne pas retirer.
+- `Border` n'a pas d'événement `MouseDoubleClick` (ce n'est pas un Control) :
+  la vignette livre détecte le double-clic via `PreviewMouseLeftButtonDown`
+  + `e.ClickCount == 2`.
+- Les couvertures sont chargées via flux (`CoverPathToImageConverter.TryLoad`,
+  `BitmapImage` figé + cache statique) et jamais par URI : les vrais noms de
+  fichiers contiennent accents, apostrophes et crochets qui cassent la
+  conversion URI.
+- L'ISBN n'est extrait de l'OPF que depuis un `dc:identifier` dont l'attribut
+  `scheme` (EPUB 3) ou `opf:scheme` (EPUB 2) mentionne ISBN. Pas de
+  reconnaissance par motif dans le texte — sinon un faux ISBN serait persisté.
 
 ## Règles projet non négociables
 
@@ -77,7 +89,8 @@ désactiver le nullable pour les faire disparaître.
 
 ## Roadmap
 
-Étapes 1 (métadonnées OPF + couvertures) et 2 (persistance SQLite) terminées
-et testées. Voir « Prochaines étapes » du `README.md` : fiche ouvrage →
-Auteur/Série/Tome → fournisseurs → Kobo. Ne pas traiter ces étapes comme déjà
-faites.
+Étapes 1 (métadonnées OPF + couvertures), 2 (persistance SQLite) et 3 (fiche
+ouvrage + édition des métadonnées, schéma SQLite v2 avec colonne `isbn`)
+terminées et testées (36 tests). Voir « Prochaines étapes » du `README.md` :
+organisation Auteur/Série/Tome → fournisseurs → Kobo. Ne pas traiter ces
+étapes comme déjà faites.

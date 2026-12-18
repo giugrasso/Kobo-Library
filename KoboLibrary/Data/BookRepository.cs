@@ -26,10 +26,10 @@ public sealed class BookRepository
         using var connection = _database.CreateConnection();
         using var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO Books (file_path, title, author, series, volume_number, identifier,
+            INSERT INTO Books (file_path, title, author, series, volume_number, isbn, identifier,
                                language, publisher, published_date, description, cover_path,
                                date_added, date_modified)
-            VALUES ($filePath, $title, $author, $series, $volumeNumber, $identifier,
+            VALUES ($filePath, $title, $author, $series, $volumeNumber, $isbn, $identifier,
                     $language, $publisher, $publishedDate, $description, $coverPath,
                     $dateAdded, $dateModified);
             SELECT last_insert_rowid();
@@ -39,6 +39,7 @@ public sealed class BookRepository
         command.Parameters.AddWithValue("$author", book.Author);
         command.Parameters.AddWithValue("$series", book.Series);
         command.Parameters.AddWithValue("$volumeNumber", book.VolumeNumber);
+        command.Parameters.AddWithValue("$isbn", (object?)book.Isbn ?? DBNull.Value);
         command.Parameters.AddWithValue("$identifier", (object?)book.Identifier ?? DBNull.Value);
         command.Parameters.AddWithValue("$language", (object?)book.Language ?? DBNull.Value);
         command.Parameters.AddWithValue("$publisher", (object?)book.Publisher ?? DBNull.Value);
@@ -59,7 +60,7 @@ public sealed class BookRepository
         using var connection = _database.CreateConnection();
         using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT id, file_path, title, author, series, volume_number, identifier,
+            SELECT id, file_path, title, author, series, volume_number, isbn, identifier,
                    language, publisher, published_date, description, cover_path, date_added
             FROM Books
             ORDER BY date_added, id;
@@ -77,7 +78,7 @@ public sealed class BookRepository
         using var connection = _database.CreateConnection();
         using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT id, file_path, title, author, series, volume_number, identifier,
+            SELECT id, file_path, title, author, series, volume_number, isbn, identifier,
                    language, publisher, published_date, description, cover_path, date_added
             FROM Books
             WHERE file_path = $filePath;
@@ -110,12 +111,49 @@ public sealed class BookRepository
         Author = reader.GetString(3),
         Series = reader.GetString(4),
         VolumeNumber = reader.GetString(5),
-        Identifier = reader.IsDBNull(6) ? null : reader.GetString(6),
-        Language = reader.IsDBNull(7) ? null : reader.GetString(7),
-        Publisher = reader.IsDBNull(8) ? null : reader.GetString(8),
-        PublishedDate = reader.IsDBNull(9) ? null : reader.GetString(9),
-        Description = reader.IsDBNull(10) ? null : reader.GetString(10),
-        CoverPath = reader.IsDBNull(11) ? "" : reader.GetString(11),
-        DateAdded = DateTime.Parse(reader.GetString(12), null, System.Globalization.DateTimeStyles.RoundtripKind)
+        Isbn = reader.IsDBNull(6) ? null : reader.GetString(6),
+        Identifier = reader.IsDBNull(7) ? null : reader.GetString(7),
+        Language = reader.IsDBNull(8) ? null : reader.GetString(8),
+        Publisher = reader.IsDBNull(9) ? null : reader.GetString(9),
+        PublishedDate = reader.IsDBNull(10) ? null : reader.GetString(10),
+        Description = reader.IsDBNull(11) ? null : reader.GetString(11),
+        CoverPath = reader.IsDBNull(12) ? "" : reader.GetString(12),
+        DateAdded = DateTime.Parse(reader.GetString(13), null, System.Globalization.DateTimeStyles.RoundtripKind)
     };
+
+    /// <summary>
+    /// Met à jour les champs éditables de la fiche ouvrage (le chemin du fichier
+    /// et la couverture ne changent pas ici). Retourne false si l'ouvrage
+    /// n'existe plus en base.
+    /// </summary>
+    public bool Update(Book book)
+    {
+        ArgumentNullException.ThrowIfNull(book);
+        if (book.Id <= 0)
+            throw new InvalidOperationException("Identifiant de livre invalide pour la mise à jour.");
+
+        using var connection = _database.CreateConnection();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            UPDATE Books
+            SET title = $title, author = $author, series = $series, volume_number = $volumeNumber,
+                isbn = $isbn, identifier = $identifier, language = $language, publisher = $publisher,
+                published_date = $publishedDate, description = $description, date_modified = $dateModified
+            WHERE id = $id;
+            """;
+        command.Parameters.AddWithValue("$id", book.Id);
+        command.Parameters.AddWithValue("$title", book.Title);
+        command.Parameters.AddWithValue("$author", book.Author);
+        command.Parameters.AddWithValue("$series", book.Series);
+        command.Parameters.AddWithValue("$volumeNumber", book.VolumeNumber);
+        command.Parameters.AddWithValue("$isbn", (object?)book.Isbn ?? DBNull.Value);
+        command.Parameters.AddWithValue("$identifier", (object?)book.Identifier ?? DBNull.Value);
+        command.Parameters.AddWithValue("$language", (object?)book.Language ?? DBNull.Value);
+        command.Parameters.AddWithValue("$publisher", (object?)book.Publisher ?? DBNull.Value);
+        command.Parameters.AddWithValue("$publishedDate", (object?)book.PublishedDate ?? DBNull.Value);
+        command.Parameters.AddWithValue("$description", (object?)book.Description ?? DBNull.Value);
+        command.Parameters.AddWithValue("$dateModified", DateTime.UtcNow.ToString("O"));
+
+        return command.ExecuteNonQuery() > 0;
+    }
 }

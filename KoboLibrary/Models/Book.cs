@@ -9,6 +9,7 @@ public sealed class Book
     public string Author { get; set; } = "Auteur inconnu";
     public string Series { get; set; } = "";
     public string VolumeNumber { get; set; } = "";
+    public string? Isbn { get; set; }
     public string? Identifier { get; set; }
     public string? Language { get; set; }
     public string? Publisher { get; set; }

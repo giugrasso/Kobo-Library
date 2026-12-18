@@ -11,6 +11,7 @@ public sealed class EpubMetadata
     public string? Series { get; init; }
     public string? VolumeNumber { get; init; }
     public string? Identifier { get; init; }
+    public string? Isbn { get; init; }
     public string? Language { get; init; }
     public string? Publisher { get; init; }
     public string? PublishedDate { get; init; }

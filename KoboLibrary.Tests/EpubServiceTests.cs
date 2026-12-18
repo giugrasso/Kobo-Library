@@ -262,6 +262,39 @@ public class EpubServiceTests : IDisposable
     }
 
     [Fact]
+    public void ReadMetadata_IsbnExtraitDesIdentificatorsAvecScheme()
+    {
+        const string opf = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uuid">
+              <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+                <dc:identifier id="uuid">urn:uuid:bbbb</dc:identifier>
+                <dc:identifier id="isbn1" scheme="ISBN">9782075123456</dc:identifier>
+              </metadata>
+              <manifest/>
+              <spine/>
+            </package>
+            """;
+        var path = WriteEpub(EpubBuilder.Build(opfContent: opf));
+
+        var metadata = _service.ReadMetadata(path);
+
+        Assert.Equal("urn:uuid:bbbb", metadata.Identifier);
+        Assert.Equal("9782075123456", metadata.Isbn);
+    }
+
+    [Fact]
+    public void ReadMetadata_PasDIsbnDeclareRetourneNull()
+    {
+        var path = WriteEpub(EpubBuilder.Build()); // OPF par défaut : identifiant urn:uuid sans scheme
+
+        var metadata = _service.ReadMetadata(path);
+
+        Assert.NotNull(metadata.Identifier);
+        Assert.Null(metadata.Isbn);
+    }
+
+    [Fact]
     public void ReadMetadata_ArchiveInvalideLeveEpubFormatException()
     {
         var path = WriteEpub("ceci n'est pas un zip"u8.ToArray(), "invalide.epub");
