@@ -9,11 +9,26 @@
         <conv:CoverPathToImageConverter x:Key="CoverToImageConverter"/>
         <BooleanToVisibilityConverter x:Key="BoolToVisibility"/>
 
-        <!-- Vignette livre : utilisée par la grille, plate ou regroupée. -->
+        <!-- Vignette livre : utilisée par la grille, plate ou regroupée.
+             Le surlignage de sélection passe par un déclencheur sur Book.IsSelected ;
+             l'épaisseur de bordure est fixe (2, transparente par défaut) pour que
+             la sélection ne décale pas la mise en page. -->
         <DataTemplate x:Key="BookCardTemplate">
-            <Border Width="155" Margin="0,0,22,25" Background="#1A1F28" CornerRadius="8"
-                    Padding="10" ToolTip="Double-clic : ouvrir la fiche&#x0a;Clic droit : actions sur le livre"
+            <Border Width="155" Margin="0,0,22,25" CornerRadius="8" Padding="10" BorderThickness="2"
+                    ToolTip="Clic : sélectionner&#x0a;Ctrl+clic : ajouter/retirer à la sélection&#x0a;Maj+clic : sélectionner une plage&#x0a;Double-clic : ouvrir la fiche&#x0a;Clic droit : actions sur le livre"
                     PreviewMouseLeftButtonDown="BookCard_PreviewMouseLeftButtonDown">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="Background" Value="#1A1F28"/>
+                        <Setter Property="BorderBrush" Value="Transparent"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                <Setter Property="Background" Value="#1F2937"/>
+                                <Setter Property="BorderBrush" Value="#1A9FFF"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
                 <Border.ContextMenu>
                     <ContextMenu>
                         <MenuItem Header="Ouvrir la fiche…"
@@ -92,6 +107,7 @@
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="235"/>
             <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="Auto"/>
         </Grid.ColumnDefinitions>
 
         <!-- Sidebar -->
@@ -151,6 +167,7 @@
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
@@ -198,7 +215,32 @@
                 </ComboBox>
             </Grid>
 
-            <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+            <!-- Barre d'actions groupées : visible dès que 2 livres sont sélectionnés. -->
+            <Border x:Name="BulkBarPanel" Grid.Row="2" Margin="0,0,0,14" Padding="14,10"
+                    Background="#1B2938" BorderBrush="#2A4A66" BorderThickness="1" CornerRadius="8"
+                    Visibility="Collapsed">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="BulkSelectionCountText" Text="0 livre(s) sélectionné(s)"
+                               FontWeight="SemiBold" Foreground="#8FD2FA" VerticalAlignment="Center"/>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                        <Button Content="✎  Modifier…" Background="#2B3543" Padding="12,7"
+                                Click="BulkEditButton_Click"
+                                ToolTip="Appliquer une même valeur (auteur, série…) aux livres sélectionnés"/>
+                        <Button Content="🗑  Supprimer…" Background="#3A2430" Padding="12,7" Margin="8,0,0,0"
+                                Click="BulkDeleteButton_Click"
+                                ToolTip="Retirer de la bibliothèque — les fichiers restent sur le disque"/>
+                        <Button Content="✕  Annuler" Background="Transparent" Padding="12,7" Margin="8,0,0,0"
+                                Click="ClearSelectionButton_Click"/>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <ScrollViewer x:Name="BooksScrollViewer" Grid.Row="3" VerticalScrollBarVisibility="Auto"
+                          PreviewMouseLeftButtonDown="BooksScrollViewer_PreviewMouseLeftButtonDown">
                 <!-- Grille regroupée : un bloc par auteur/série, ou bloc unique
                      sans en-tête quand le regroupement est désactivé. -->
                 <ItemsControl x:Name="GroupsItems">
@@ -229,7 +271,7 @@
             </ScrollViewer>
 
             <!-- État vide : affiché quand la grille ne montre aucun livre -->
-            <StackPanel x:Name="EmptyStatePanel" Grid.Row="2" Visibility="Collapsed"
+            <StackPanel x:Name="EmptyStatePanel" Grid.Row="3" Visibility="Collapsed"
                         VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="420">
                 <TextBlock Text="▦" FontSize="40" Foreground="#3A485B"
                            HorizontalAlignment="Center" Margin="0,0,0,10"/>
@@ -241,7 +283,7 @@
                            TextWrapping="Wrap" Margin="0,8,0,0"/>
             </StackPanel>
 
-            <Border Grid.Row="3" BorderBrush="#252B35" BorderThickness="0,1,0,0" Padding="0,13,0,0">
+            <Border Grid.Row="4" BorderBrush="#252B35" BorderThickness="0,1,0,0" Padding="0,13,0,0">
                 <DockPanel>
                     <TextBlock x:Name="LibraryPathText" Foreground="{StaticResource MutedBrush}" FontSize="10"
                                VerticalAlignment="Center"/>
@@ -250,5 +292,84 @@
                 </DockPanel>
             </Border>
         </Grid>
+
+        <!-- Panneau d'aperçu : visible quand un seul livre est sélectionné.
+             Les champs sont renseignés par le code-behind (ShowPreview) ; la zone
+             de notes n'est rechargée que si le livre affiché change (ne pas
+             écraser une saisie non enregistrée). -->
+        <Border x:Name="PreviewPanel" Grid.Column="2" Width="350" Background="#151920"
+                BorderBrush="#252B35" BorderThickness="1,0,0,0" Visibility="Collapsed">
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <StackPanel Margin="18,20,18,20">
+                    <TextBlock Text="APERÇU" FontSize="10" FontWeight="Bold"
+                               Foreground="{StaticResource MutedBrush}"/>
+                    <TextBlock x:Name="PreviewTitleText" FontSize="18" FontWeight="Bold"
+                               Margin="0,6,0,0" TextWrapping="Wrap"/>
+
+                    <Border Height="320" Background="#283443" CornerRadius="6" Margin="0,12,0,0">
+                        <Grid>
+                            <TextBlock x:Name="PreviewInitialsText" FontSize="46" FontWeight="Light"
+                                       Foreground="#8FA9BF" HorizontalAlignment="Center"
+                                       VerticalAlignment="Center"/>
+                            <Image x:Name="PreviewCoverImage" Stretch="Uniform"/>
+                        </Grid>
+                    </Border>
+
+                    <!-- Indices d'état du livre sélectionné (visibilité posée par le code-behind). -->
+                    <WrapPanel Margin="0,10,0,0">
+                        <Border x:Name="PreviewMetadataBadge" Background="#1D3527" CornerRadius="3"
+                                Padding="5,2" Margin="0,0,5,3" Visibility="Collapsed"
+                                ToolTip="Auteur identifié — métadonnées issues de l'EPUB ou d'un fournisseur">
+                            <TextBlock Text="✓ Métadonnées importées" FontSize="9" Foreground="#82C99D"/>
+                        </Border>
+                        <Border x:Name="PreviewCoverBadge" Background="#22344A" CornerRadius="3"
+                                Padding="5,2" Margin="0,0,5,3" Visibility="Collapsed"
+                                ToolTip="Couverture importée depuis l'EPUB ou téléchargée depuis un fournisseur">
+                            <TextBlock Text="🖼 Vignette importée" FontSize="9" Foreground="#8FD2FA"/>
+                        </Border>
+                    </WrapPanel>
+
+                    <TextBlock Text="AUTEUR" FontSize="9" FontWeight="Bold" Margin="0,12,0,2"
+                               Foreground="{StaticResource MutedBrush}"/>
+                    <TextBlock x:Name="PreviewAuthorText" TextWrapping="Wrap"/>
+                    <TextBlock Text="SÉRIE" FontSize="9" FontWeight="Bold" Margin="0,10,0,2"
+                               Foreground="{StaticResource MutedBrush}"/>
+                    <TextBlock x:Name="PreviewSeriesText" TextWrapping="Wrap"/>
+                    <TextBlock Text="ÉDITEUR" FontSize="9" FontWeight="Bold" Margin="0,10,0,2"
+                               Foreground="{StaticResource MutedBrush}"/>
+                    <TextBlock x:Name="PreviewPublisherText" TextWrapping="Wrap"/>
+                    <TextBlock Text="DATE DE PUBLICATION" FontSize="9" FontWeight="Bold" Margin="0,10,0,2"
+                               Foreground="{StaticResource MutedBrush}"/>
+                    <TextBlock x:Name="PreviewDateText" TextWrapping="Wrap"/>
+                    <TextBlock Text="LANGUE" FontSize="9" FontWeight="Bold" Margin="0,10,0,2"
+                               Foreground="{StaticResource MutedBrush}"/>
+                    <TextBlock x:Name="PreviewLanguageText" TextWrapping="Wrap"/>
+                    <TextBlock Text="ISBN" FontSize="9" FontWeight="Bold" Margin="0,10,0,2"
+                               Foreground="{StaticResource MutedBrush}"/>
+                    <TextBlock x:Name="PreviewIsbnText" TextWrapping="Wrap"/>
+
+                    <TextBlock Text="RÉSUMÉ" FontSize="9" FontWeight="Bold" Margin="0,14,0,2"
+                               Foreground="{StaticResource MutedBrush}"/>
+                    <TextBlock x:Name="PreviewDescriptionText" TextWrapping="Wrap" FontSize="12"/>
+
+                    <TextBlock Text="NOTES" FontSize="9" FontWeight="Bold" Margin="0,14,0,2"
+                               Foreground="{StaticResource MutedBrush}"/>
+                    <TextBox x:Name="PreviewNotesBox" Height="90" AcceptsReturn="True" TextWrapping="Wrap"
+                             Background="#202630" Foreground="{StaticResource TextBrush}" BorderThickness="0"
+                             Padding="9,7" VerticalScrollBarVisibility="Auto"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                        <Button Content="💾  Enregistrer les notes" Background="#2B3543" Padding="10,6"
+                                Click="SavePreviewNotesButton_Click"
+                                ToolTip="Enregistrer les notes de cet ouvrage dans la bibliothèque"/>
+                        <TextBlock x:Name="PreviewNotesStatusText" Margin="10,0,0,0" FontSize="11"
+                                   Foreground="#82C99D" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                    </StackPanel>
+
+                    <TextBlock Text="Double-clic sur la vignette : ouvrir la fiche complète."
+                               FontSize="10" Foreground="{StaticResource MutedBrush}"
+                               TextWrapping="Wrap" Margin="0,16,0,0"/>
+                </StackPanel>
+            </ScrollViewer>
+        </Border>
     </Grid>
 </Window>

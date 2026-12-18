@@ -45,6 +45,7 @@ public partial class BookDetailWindow : Window
         PublisherBox.Text = book.Publisher ?? "";
         PublishedDateBox.Text = book.PublishedDate ?? "";
         DescriptionBox.Text = book.Description ?? "";
+        NotesBox.Text = book.Notes;
 
         InitialsText.Text = book.Initials;
         FilePathText.Text = book.FilePath;
@@ -78,6 +79,7 @@ public partial class BookDetailWindow : Window
         _book.Publisher = NullIfEmpty(PublisherBox.Text);
         _book.PublishedDate = NullIfEmpty(PublishedDateBox.Text);
         _book.Description = NullIfEmpty(DescriptionBox.Text);
+        _book.Notes = NotesBox.Text.Trim();
 
         try
         {

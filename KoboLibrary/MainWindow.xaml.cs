@@ -2,8 +2,10 @@ using System.IO;
 using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using Microsoft.Win32;
+using KoboLibrary.Converters;
 using KoboLibrary.Models;
 using KoboLibrary.Services;
 using KoboLibrary.Services.Epub;
@@ -15,6 +17,18 @@ public partial class MainWindow : Window
     private readonly LibraryService _library = new();
     private readonly EpubService _epub = new();
     private readonly ObservableCollection<Book> _books = new();
+
+    // Sélection : la vue est un ItemsControl à regroupement manuel (pas de
+    // sélection native), donc elle est tenue à la main. _displayedBooks conserve
+    // l'ordre d'affichage pour la plage Maj+clic ; les objets Book portent
+    // IsSelected (INotifyPropertyChanged) qui pilote le surlignage XAML.
+    private readonly HashSet<Book> _selectedBooks = new();
+    private readonly List<Book> _displayedBooks = new();
+    private Book? _selectionAnchor;
+
+    // Livre dont la zone de notes de l'aperçu affiche le contenu (pour ne pas
+    // écraser une saisie non enregistrée quand le livre affiché ne change pas).
+    private Book? _previewNotesBook;
 
     // Style des boutons de navigation « ORGANISATION » de la sidebar.
     private static readonly Brush NavActiveBackground =
@@ -150,12 +164,130 @@ public partial class MainWindow : Window
             OpenBookDetail(book);
     }
 
-    private void BookCard_PreviewMouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    private void BookCard_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         // Border n'est pas un Control (pas de MouseDoubleClick) : on détecte
         // le double-clic via ClickCount sur l'événement preview.
-        if (e.ClickCount == 2 && sender is FrameworkElement { DataContext: Book book })
+        if (sender is not FrameworkElement { DataContext: Book book })
+            return;
+
+        if (e.ClickCount == 2)
+        {
             OpenBookDetail(book);
+            return;
+        }
+
+        var modifiers = Keyboard.Modifiers;
+        if ((modifiers & ModifierKeys.Control) != 0)
+        {
+            ToggleSelection(book);
+        }
+        else if ((modifiers & ModifierKeys.Shift) != 0)
+        {
+            SelectRange(book);
+        }
+        else
+        {
+            ClearSelectionInternal();
+            SetBookSelected(book, true);
+        }
+
+        _selectionAnchor = book;
+        UpdateSelectionUi();
+    }
+
+    /// <summary>Clic dans le vide de la grille : désélectionne tout. Le handler
+    /// est en preview (il passe avant celui de la vignette) ; si le clic porte
+    /// sur une carte, un ancêtre Book est retrouvé et la sélection est laissée
+    /// au handler de la carte.</summary>
+    private void BooksScrollViewer_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (FindAncestorBook(e.OriginalSource as DependencyObject) is null && _selectedBooks.Count > 0)
+        {
+            ClearSelectionInternal();
+            _selectionAnchor = null;
+            UpdateSelectionUi();
+        }
+    }
+
+    private static Book? FindAncestorBook(DependencyObject? source)
+    {
+        while (source is not null)
+        {
+            if (source is FrameworkElement { DataContext: Book book })
+                return book;
+            source = System.Windows.Media.VisualTreeHelper.GetParent(source);
+        }
+        return null;
+    }
+
+    private void ToggleSelection(Book book)
+    {
+        SetBookSelected(book, !book.IsSelected);
+        _selectionAnchor = book;
+    }
+
+    /// <summary>Plage Maj+clic entre l'ancre (dernier clic simple) et la cible,
+    /// dans l'ordre d'affichage courant.</summary>
+    private void SelectRange(Book target)
+    {
+        var anchorIndex = _selectionAnchor is not null ? _displayedBooks.IndexOf(_selectionAnchor) : -1;
+        if (anchorIndex < 0)
+            anchorIndex = 0;
+        var targetIndex = _displayedBooks.IndexOf(target);
+        if (targetIndex < 0)
+            return;
+
+        var (start, end) = anchorIndex <= targetIndex ? (anchorIndex, targetIndex) : (targetIndex, anchorIndex);
+        ClearSelectionInternal();
+        for (var i = start; i <= end; i++)
+            SetBookSelected(_displayedBooks[i], true);
+    }
+
+    private void SetBookSelected(Book book, bool selected)
+    {
+        book.IsSelected = selected;
+        if (selected)
+            _selectedBooks.Add(book);
+        else
+            _selectedBooks.Remove(book);
+    }
+
+    private void ClearSelectionInternal()
+    {
+        foreach (var book in _selectedBooks)
+            book.IsSelected = false;
+        _selectedBooks.Clear();
+    }
+
+    private void ClearSelectionButton_Click(object sender, RoutedEventArgs e)
+    {
+        ClearSelectionInternal();
+        _selectionAnchor = null;
+        UpdateSelectionUi();
+    }
+
+    /// <summary>Échap : désélectionner. Ctrl+A : tout sélectionner.</summary>
+    protected override void OnPreviewKeyDown(KeyEventArgs e)
+    {
+        base.OnPreviewKeyDown(e);
+
+        if (e.Key == Key.Escape && _selectedBooks.Count > 0)
+        {
+            ClearSelectionInternal();
+            _selectionAnchor = null;
+            UpdateSelectionUi();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.A && (Keyboard.Modifiers & ModifierKeys.Control) != 0
+                 && (Keyboard.Modifiers & ModifierKeys.Shift) == 0)
+        {
+            foreach (var book in _displayedBooks)
+                SetBookSelected(book, true);
+            _selectionAnchor = _displayedBooks.FirstOrDefault();
+            UpdateSelectionUi();
+            e.Handled = true;
+        }
     }
 
     private void OpenBookDetail(Book book)
@@ -246,6 +378,17 @@ public partial class MainWindow : Window
         GroupsItems.ItemsSource = groups;
         BookCountText.Text = $"VOTRE COLLECTION  ·  {_books.Count} LIVRE(S)";
         UpdateEmptyState(groups.Sum(g => g.Books.Count), search);
+
+        // Liste plate dans l'ordre d'affichage (plage Maj+clic) ; les ouvrages
+        // masqués par le filtre ou supprimés quittent la sélection.
+        _displayedBooks.Clear();
+        foreach (var group in groups)
+            foreach (var book in group.Books)
+                _displayedBooks.Add(book);
+        _selectedBooks.RemoveWhere(book => !_books.Contains(book));
+        if (_selectionAnchor is not null && !_selectedBooks.Contains(_selectionAnchor) && !_displayedBooks.Contains(_selectionAnchor))
+            _selectionAnchor = null;
+        UpdateSelectionUi();
     }
 
     /// <summary>Mappe le texte affiché vers le tri. Couplage volontaire avec le
@@ -291,5 +434,145 @@ public partial class MainWindow : Window
         }
 
         EmptyStatePanel.Visibility = Visibility.Visible;
+    }
+
+    // ---- Sélection multiple : barre d'actions groupées -----------------------
+
+    /// <summary>Met à jour la barre groupée (≥ 2 sélections) et le panneau
+    /// d'aperçu (exactement 1 sélection).</summary>
+    private void UpdateSelectionUi()
+    {
+        var count = _selectedBooks.Count;
+
+        BulkBarPanel.Visibility = count >= 2 ? Visibility.Visible : Visibility.Collapsed;
+        if (count >= 2)
+            BulkSelectionCountText.Text = $"{count} livre(s) sélectionné(s)";
+
+        if (count == 1)
+        {
+            ShowPreview(_selectedBooks.First());
+            PreviewPanel.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            PreviewPanel.Visibility = Visibility.Collapsed;
+            _previewNotesBook = null;
+        }
+    }
+
+    /// <summary>Édition groupée : les champs cochés reçoivent la même valeur
+    /// pour tous les livres sélectionnés (coché + vide = effacer).</summary>
+    private void BulkEditButton_Click(object sender, RoutedEventArgs e)
+    {
+        var books = _selectedBooks.ToList();
+        var window = new BulkEditWindow(books, _library) { Owner = this };
+        if (window.ShowDialog() == true)
+            RefreshView();
+    }
+
+    /// <summary>Suppression groupée : confirmation avec le compte, seul
+    /// l'enregistrement en base est retiré ; les fichiers EPUB et les
+    /// couvertures restent sur le disque (règle « pas de perte de données »).</summary>
+    private void BulkDeleteButton_Click(object sender, RoutedEventArgs e)
+    {
+        var books = _selectedBooks.ToList();
+        var confirmation = MessageBox.Show(
+            $"Supprimer {books.Count} ouvrage(s) de la bibliothèque ?\n\n" +
+            $"Seuls les enregistrements sont supprimés. Les fichiers EPUB et les " +
+            $"couvertures restent dans :\n{_library.LibraryRoot}",
+            "Suppression groupée",
+            MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+
+        if (confirmation != MessageBoxResult.Yes)
+            return;
+
+        var errors = new List<string>();
+        foreach (var book in books)
+        {
+            try
+            {
+                _library.Books.Delete(book.Id);
+                _books.Remove(book);
+            }
+            catch (Exception ex)
+            {
+                errors.Add($"{book.Title} : {ex.Message}");
+            }
+        }
+
+        _selectedBooks.Clear();
+        _selectionAnchor = null;
+        RefreshView();
+
+        if (errors.Count > 0)
+            MessageBox.Show(
+                "Certains ouvrages n'ont pas pu être supprimés :\n\n" +
+                string.Join("\n", errors),
+                "Suppression avec avertissements", MessageBoxButton.OK, MessageBoxImage.Warning);
+    }
+
+    // ---- Aperçu (sélection simple) -------------------------------------------
+
+    private void ShowPreview(Book book)
+    {
+        PreviewTitleText.Text = book.Title;
+        PreviewAuthorText.Text = DashIfEmpty(book.Author);
+        PreviewSeriesText.Text = string.IsNullOrEmpty(book.SeriesLabel) ? "—" : book.SeriesLabel;
+        PreviewPublisherText.Text = DashIfEmpty(book.Publisher);
+        PreviewDateText.Text = DashIfEmpty(book.PublishedDate);
+        PreviewLanguageText.Text = DashIfEmpty(book.Language);
+        PreviewIsbnText.Text = DashIfEmpty(book.Isbn);
+        PreviewDescriptionText.Text = string.IsNullOrWhiteSpace(book.Description)
+            ? "Pas de résumé."
+            : book.Description;
+
+        PreviewMetadataBadge.Visibility = book.HasIdentifiedMetadata ? Visibility.Visible : Visibility.Collapsed;
+        PreviewCoverBadge.Visibility = book.HasCover ? Visibility.Visible : Visibility.Collapsed;
+
+        PreviewInitialsText.Text = book.Initials;
+        // Chargement via flux (jamais par URI : les noms de fichiers contiennent
+        // accents/apostrophes/crochets — voir AGENTS.md).
+        var cover = CoverPathToImageConverter.TryLoad(book.HasCover ? book.CoverPath : null);
+        if (cover is not null)
+        {
+            PreviewCoverImage.Source = cover;
+            PreviewCoverImage.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            PreviewCoverImage.Source = null;
+            PreviewCoverImage.Visibility = Visibility.Collapsed;
+        }
+
+        // La zone de notes n'est rechargée que si le livre affiché change :
+        // une saisie non enregistrée n'est jamais écrasée.
+        if (!ReferenceEquals(book, _previewNotesBook))
+        {
+            _previewNotesBook = book;
+            PreviewNotesBox.Text = book.Notes;
+            PreviewNotesStatusText.Text = "";
+        }
+    }
+
+    private static string DashIfEmpty(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? "—" : value;
+
+    private void SavePreviewNotesButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedBooks.Count != 1)
+            return;
+
+        var book = _selectedBooks.First();
+        book.Notes = PreviewNotesBox.Text.Trim();
+
+        try
+        {
+            _library.Books.Update(book);
+            PreviewNotesStatusText.Text = "Notes enregistrées.";
+        }
+        catch (Exception ex)
+        {
+            PreviewNotesStatusText.Text = $"Erreur : {ex.Message}";
+        }
     }
 }
