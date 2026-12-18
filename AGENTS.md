@@ -39,7 +39,8 @@ non testée sur une vraie Clara BW ne doit pas être présentée comme disponibl
   la base prime),
   `Data/LibraryDatabase.cs` + `Data/BookRepository.cs` +
   `Data/SettingsRepository.cs` (SQLite via `Microsoft.Data.Sqlite`),
-  `BookDetailWindow` (fiche ouvrage), `SettingsWindow` (paramètres) et
+  `BookDetailWindow` (fiche ouvrage), `SettingsWindow` (paramètres),
+  `BulkEditWindow` (édition groupée des champs cohérents) et
   `Converters/CoverPathToImageConverter.cs`. Ne pas inventer de couches
   absentes.
 - Racine de bibliothèque codée en dur dans `LibraryService.LibraryRoot`
@@ -118,13 +119,41 @@ désactiver le nullable pour les faire disparaître.
   anglais à l'écran).
 - Migrations SQLite : `PRAGMA user_version` + transactions avec rollback
   dans `LibraryDatabase.Migrate` (v1 Books, v2 colonne `isbn`, v3 table
-  `Settings`, v4 colonne `content_hash`). Toute nouvelle table passe par une
-  migration incrémentale — ne jamais `ALTER`/`CREATE` hors `Migrate`, et
-  mettre à jour les assertions de version dans
-  `BookRepositoryTests`/`SettingsRepositoryTests`. Chaque bloc de migration
-  doit finir par `SetUserVersion` + `Commit` — un oubli fait rollback au
-  Dispose et la colonne disparaît silencieusement (vérifié : 18 tests en
-  échec pour ce seul oubli).
+  `Settings`, v4 colonne `content_hash`, v5 colonne `notes`). Toute nouvelle
+  table ou colonne passe par une migration incrémentale — ne jamais
+  `ALTER`/`CREATE` hors `Migrate`, et mettre à jour les assertions de version
+  dans `BookRepositoryTests`/`SettingsRepositoryTests`. Chaque bloc de
+  migration doit finir par `SetUserVersion` + `Commit` — un oubli fait
+  rollback au Dispose et la colonne disparaît silencieusement (vérifié : 18
+  tests en échec pour ce seul oubli).
+- Sélection multiple (MainWindow) : la vue est un `ItemsControl` à regroupement
+  manuel — pas de sélection native. Elle est tenue à la main : `HashSet<Book>
+  _selectedBooks` + liste plate `_displayedBooks` (ordre d'affichage, pour la
+  plage Maj+clic) + `Book.IsSelected` (INotifyPropertyChanged) que le
+  surlignage XAML déclenche. `Border` n'ayant pas `MouseDoubleClick`, le
+  clic/double-clic passe par `PreviewMouseLeftButtonDown` (Ctrl = bascule,
+  Maj = plage, clic dans le vide et Échap = désélection, Ctrl+A = tout) ; le
+  clic dans le vide se repère via le preview du `ScrollViewer` + remontée de
+  l'arbre visuel jusqu'à un `DataContext` de type `Book`.
+- Import automatique (`EpubFolderWatcher`) : les événements `BookImported` /
+  `ImportFailed` sont levés depuis des threads d'arrière-plan — l'UI doit les
+  retransmettre via son `Dispatcher`. L'import n'a lieu qu'après une période
+  d'accalmie (injectable pour les tests) et une ouverture exclusive du
+  fichier (`FileShare.None`) : une copie en cours n'est jamais lue à moitié.
+  Les imports (manuellement et automatiquement) passent par
+  `EpubImportService`, sérialisés par `SemaphoreSlim` — la détection de
+  doublons (empreinte) ne doit jamais être concurrencée. Si la lecture des
+  métadonnées échoue, la copie orpheline est retirée de la bibliothèque.
+- Le dossier surveillé est persisté (réglage `watch_folder` dans `Settings`)
+  et repris au démarrage ; s'il n'existe plus, le réglage obsolète est
+  supprimé en silence. « Arrêter la surveillance » retire le réglage.
+- Édition groupée (`BulkEditWindow`) : champ coché + vide = effacer la valeur
+  (auteur vidé = retour au placeholder `Book.PlaceholderAuthor`). Titre, ISBN,
+  description et notes sont exclus de l'édition groupée.
+- Les notes personnelles (colonne `notes`, migration v5) sont lues à l'ordinal
+  15 dans `BookRepository.ReadBook` — ajouter une colonne = l'ajouter en fin
+  de SELECT et recaler les ordinaux, sinon `IndexOutOfRange` au premier
+  chargement.
 
 ## Règles projet non négociables
 
@@ -158,17 +187,15 @@ est ensuite « Appliqué »), la détection des doublons à l'import (empreinte
 SHA-256 en base, colonne `content_hash`, migration v4 ;
 `LibraryService.ImportEpub` retourne un `ImportedEpub(Path, ContentHash)` et
 lève `DuplicateBookException` ; les livres pré-v4 ont leur empreinte
-calculée paresseusement au prochain import) et le tome/série Google Books
+calculée paresseusement au prochain import), le tome/série Google Books
 (`seriesInfo` → `MetadataMatch.VolumeNumber`/`SeriesId`, nom de série via
-`GetSeriesTitleAsync` au moment d'« Appliquer », best effort) et
-l'aperçu des couvertures fournisseurs dans la liste des résultats
-(`MetadataResultRow` : chaque résultat devient une ligne qui télécharge en
-arrière-plan la couverture annoncée — http/https seulement, toute erreur
-avalée, glyphe « 🖼 » en repli). 120 tests.
-Voir « Prochaines étapes » du `README.md`, dans cet ordre : import d'un
-dossier d'EPUB avec import automatique des nouveaux EPUB qui y apparaissent
-(doublons ignorés), deux indices d'état sur les vignettes (« Métadonnées
-importées » / « Vignette importée »), sélection multiple pour supprimer ou
-éditer en commun des champs cohérents (auteur, série…), aperçu sur
-sélection simple (couverture en plus grand, résumé, notes…), et en dernier
-la synchronisation Kobo. Ne pas traiter ces étapes comme déjà faites.
+`GetSeriesTitleAsync` au moment d'« Appliquer », best effort), l'aperçu des
+couvertures fournisseurs dans la liste des résultats (`MetadataResultRow`),
+l'import d'un dossier d'EPUB avec import automatique (`EpubImportService` +
+`EpubFolderWatcher`, dossier persisté `watch_folder`), les indices d'état sur
+les vignettes (`Book.HasIdentifiedMetadata` / `HasCover`), la sélection
+multiple avec actions groupées (`BulkEditWindow`) et l'aperçu sur sélection
+simple avec notes personnelles (colonne `notes`, migration v5 — éditées dans
+l'aperçu et la fiche). 133 tests.
+Voir « Prochaines étapes » du `README.md` : il ne reste que la synchronisation
+Kobo — ne pas la traiter comme déjà faite.

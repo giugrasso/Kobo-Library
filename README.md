@@ -97,6 +97,25 @@ même niveau de confidentialité qu'une variable d'environnement Windows.
 - Paramètres de l'application (« ⚙ Paramètres » dans la sidebar) : clé API
   Google Books, enregistrée dans la base SQLite (`library.db`, table
   `Settings`) ; « Effacer » retire la clé.
+- Import d'un dossier d'EPUB (« 📁 Importer un dossier… ») : les EPUB du
+  dossier (premier niveau) sont copiés dans la bibliothèque — mêmes règles
+  (jamais d'écrasement, source préservée, doublons ignorés) — puis le dossier
+  est **surveillé** : tout nouvel EPUB qui y apparaît est importé
+  automatiquement, sans action de l'utilisateur. Le dossier choisi est
+  mémorisé et la surveillance reprend au démarrage ; « Arrêter la
+  surveillance » (pied de page) la coupe et l'oublie.
+- Indices d'état sur les vignettes : « ✓ Métadonnées importées » (auteur
+  identifié) et « 🖼 Vignette importée » (couverture présente), affichés
+  seulement quand l'information est là, avec infobulle.
+- Sélection multiple : clic, Ctrl+clic (ajouter/retirer), Maj+clic (plage),
+  Ctrl+A (tout), Échap ou clic dans le vide (désélectionner). Dès deux
+  sélections, une barre d'actions groupées permet de supprimer (avec
+  confirmation) ou d'éditer en commun auteur, série, tome, langue, éditeur et
+  date de publication (un champ coché et vide efface la valeur).
+- Aperçu sur sélection simple (panneau de droite) : couverture en plus grand,
+  métadonnées, résumé et **notes personnelles** éditables avec bouton
+  « Enregistrer les notes ». Les notes existent aussi dans la fiche ouvrage
+  (champ « Notes », migration SQLite v5).
 
 ## Limites de ce prototype
 - Les auteurs et séries ne sont pas encore normalisés (texte brut en base),
@@ -109,29 +128,12 @@ même niveau de confidentialité qu'une variable d'environnement Windows.
   dans la base : un fichier EPUB laissé sur disque après suppression de son
   enregistrement peut être ré-importé (un nouveau doublon sera alors créé).
 - Aucun accès à la Kobo ni modification de `KoboReader.sqlite` à ce stade.
+- La surveillance d'un dossier ne couvre que son premier niveau (sous-dossiers
+  ignorés) ; tout EPUB qui y apparaît est importé, sans filtrage par nom.
 
 ## Prochaines étapes
-1. Import d'un dossier d'EPUB :
-   - Import en masse des EPUB d'un dossier choisi (copie dans la
-     bibliothèque, mêmes règles : jamais d'écrasement, EPUB source préservé).
-   - Ignorer les livres déjà importés : la détection de doublon par
-     empreinte SHA-256 existe déjà (`DuplicateBookException`) — l'import de
-     dossier la déclenche fichier par fichier et affiche un bilan
-     « importé(s) / ignoré(s) / en échec ».
-   - Import automatique : surveillance du dossier choisi — tout nouvel
-     EPUB qui y apparaît est importé automatiquement, sans action de
-     l'utilisateur (les doublons étant ignorés).
-2. Deux indices d'état sur les vignettes des livres importés :
-   « Métadonnées importées » et « Vignette importée ».
-   Critères précis à définir à l'implémentation (métadonnées/couverture
-   issues de l'import de l'EPUB, ou de l'enrichissement fournisseur ?).
-3. Sélection multiple et actions groupées : sélectionner plusieurs livres
-   (clic avec Ctrl/Maj) pour les supprimer (avec confirmation) ou éditer
-   en commun des champs cohérents — auteur, série, tome, langue, éditeur…
-   — une même valeur appliquée à tous les livres sélectionnés et
-   enregistrée en une fois.
-4. Aperçu sur sélection simple : la sélection d'un livre affiche un
-   aperçu — couverture en plus grand, résumé, notes, et autres infos
-   (auteur, série, éditeur, date, ISBN…). « Notes » n'est pas encore un
-   champ du modèle : à créer le cas échéant (migration SQLite).
-5. Implémenter une synchronisation Kobo avec sauvegarde préalable de la base SQLite.
+1. Implémenter une synchronisation Kobo avec sauvegarde préalable de la base
+   SQLite (`.kobo/KoboReader.sqlite` est critique : sauvegarde datée et
+   vérifiée avant toute écriture, transactions avec rollback, mode diagnostic
+   lecture seule d'abord, schéma réel inspecté plutôt que présumé, respect de
+   l'éjection USB — voir AGENTS.md).
