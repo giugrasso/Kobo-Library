@@ -165,5 +165,8 @@ l'aperçu des couvertures fournisseurs dans la liste des résultats
 (`MetadataResultRow` : chaque résultat devient une ligne qui télécharge en
 arrière-plan la couverture annoncée — http/https seulement, toute erreur
 avalée, glyphe « 🖼 » en repli). 120 tests.
-Voir « Prochaines étapes » du `README.md` : synchronisation Kobo. Ne pas
-traiter cette étape comme déjà faite.
+Voir « Prochaines étapes » du `README.md` : synchronisation Kobo, import
+d'un dossier d'EPUB avec import automatique des nouveaux EPUB qui y
+apparaissent (doublons ignorés), et deux indices d'état sur les vignettes
+(« Métadonnées importées » / « Vignette importée »). Ne pas traiter ces
+étapes comme déjà faites.

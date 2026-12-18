@@ -112,3 +112,17 @@ même niveau de confidentialité qu'une variable d'environnement Windows.
 
 ## Prochaines étapes
 1. Implémenter une synchronisation Kobo avec sauvegarde préalable de la base SQLite.
+2. Import d'un dossier d'EPUB :
+   - Import en masse des EPUB d'un dossier choisi (copie dans la
+     bibliothèque, mêmes règles : jamais d'écrasement, EPUB source préservé).
+   - Ignorer les livres déjà importés : la détection de doublon par
+     empreinte SHA-256 existe déjà (`DuplicateBookException`) — l'import de
+     dossier la déclenche fichier par fichier et affiche un bilan
+     « importé(s) / ignoré(s) / en échec ».
+   - Import automatique : surveillance du dossier choisi — tout nouvel
+     EPUB qui y apparaît est importé automatiquement, sans action de
+     l'utilisateur (les doublons étant ignorés).
+3. Deux indices d'état sur les vignettes des livres importés :
+   « Métadonnées importées » et « Vignette importée ».
+   Critères précis à définir à l'implémentation (métadonnées/couverture
+   issues de l'import de l'EPUB, ou de l'enrichissement fournisseur ?).
