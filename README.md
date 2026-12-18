@@ -43,14 +43,25 @@ dotnet test   # exécute les tests de KoboLibrary.Tests
   sidebar). Les livres sans série connue vont dans « Hors série », toujours
   en dernier ; dans une série, les livres suivent l'ordre de lecture
   (numéro de tome, puis titre).
+- Recherche de métadonnées en ligne depuis la fiche ouvrage
+  (« Rechercher des métadonnées… ») : Google Books et Open Library, API
+  officielles sans clé. La requête initiale est l'ISBN du livre s'il est
+  connu, sinon « titre auteur ». Une requête de 10 ou 13 chiffres est
+  cherchée par ISBN. Les résultats sélectionnés remplissent les champs de
+  la fiche (l'utilisateur valide ensuite avec « Enregistrer ») ; les champs
+  non fournis par le fournisseur ne sont jamais effacés. Un fournisseur en
+  panne (réseau, quota, délai) ne bloque pas les résultats des autres.
+  Seuls titre/auteur/ISBN sont envoyés — jamais le fichier EPUB.
 
 ## Limites de ce prototype
 - Les auteurs et séries ne sont pas encore normalisés (texte brut en base),
   et les corrections de la fiche ne sont pas encore réécrites dans une copie
   de l'EPUB (ce sera fait à l'export/transfert).
+- Les fournisseurs de métadonnées ne renvoient pas la série ni le tome, et
+  la couverture fournisseur n'est pas encore téléchargée dans la
+  bibliothèque (la couverture locale reste affichée).
 - Aucun accès à la Kobo ni modification de `KoboReader.sqlite` à ce stade.
 
 ## Prochaines étapes
-1. Ajouter les fournisseurs de métadonnées via des API officielles
-   (Google Books, Open Library).
+1. Télécharger la couverture choisie depuis le fournisseur de métadonnées.
 2. Implémenter une synchronisation Kobo avec sauvegarde préalable de la base SQLite.

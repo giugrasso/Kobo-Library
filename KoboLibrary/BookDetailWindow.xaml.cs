@@ -2,6 +2,7 @@ using System.Windows;
 using KoboLibrary.Converters;
 using KoboLibrary.Data;
 using KoboLibrary.Models;
+using KoboLibrary.Services.Metadata;
 
 namespace KoboLibrary;
 
@@ -14,6 +15,8 @@ public partial class BookDetailWindow : Window
 {
     private readonly Book _book;
     private readonly BookRepository _repository;
+    private readonly MetadataSearchService _metadataSearch =
+        new([new GoogleBooksProvider(), new OpenLibraryProvider()]);
 
     public BookDetailWindow(Book book, BookRepository repository)
     {
@@ -79,6 +82,42 @@ public partial class BookDetailWindow : Window
                 $"Impossible d'enregistrer la fiche :\n{ex.Message}",
                 "Erreur d'enregistrement", MessageBoxButton.OK, MessageBoxImage.Error);
         }
+    }
+
+    /// <summary>Ouvre la recherche chez les fournisseurs ; le résultat sélectionné
+    /// remplit les champs (l'utilisateur valide ensuite avec « Enregistrer »).
+    /// Règle projet : seul le titre/ISBN est envoyé, jamais le fichier EPUB.</summary>
+    private void SearchMetadataButton_Click(object sender, RoutedEventArgs e)
+    {
+        var initialQuery = !string.IsNullOrWhiteSpace(_book.Isbn)
+            ? _book.Isbn!
+            : $"{_book.Title} {_book.Author}".Trim();
+
+        var window = new MetadataSearchWindow(initialQuery, _metadataSearch) { Owner = this };
+        if (window.ShowDialog() == true && window.SelectedMatch is MetadataMatch match)
+            ApplyMatch(match);
+    }
+
+    /// <summary>Remplit les champs avec les valeurs fournies par le fournisseur.
+    /// Les champs non fournis (série, tome…) ne sont jamais effacés.</summary>
+    private void ApplyMatch(MetadataMatch match)
+    {
+        if (!string.IsNullOrWhiteSpace(match.Title))
+            TitleBox.Text = match.Title;
+        if (match.Authors.Count > 0)
+            AuthorBox.Text = match.AuthorsLabel;
+        if (!string.IsNullOrWhiteSpace(match.Publisher))
+            PublisherBox.Text = match.Publisher;
+        if (!string.IsNullOrWhiteSpace(match.PublishedDate))
+            PublishedDateBox.Text = match.PublishedDate;
+        if (!string.IsNullOrWhiteSpace(match.Description))
+            DescriptionBox.Text = match.Description;
+        if (!string.IsNullOrWhiteSpace(match.Language))
+            LanguageBox.Text = match.Language;
+        if (!string.IsNullOrWhiteSpace(match.Isbn))
+            IsbnBox.Text = match.Isbn;
+
+        MetadataStatusText.Text = $"Métadonnées « {match.Provider} » appliquées — vérifie puis enregistre.";
     }
 
     private static string? NullIfEmpty(string value)

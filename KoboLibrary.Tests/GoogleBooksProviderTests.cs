@@ -1,0 +1,99 @@
+using System.Text.Json;
+using KoboLibrary.Services.Metadata;
+using Xunit;
+
+namespace KoboLibrary.Tests;
+
+public class GoogleBooksProviderTests
+{
+    private const string FullResponse = """
+        {
+          "totalItems": 2,
+          "items": [
+            {
+              "kind": "volume",
+              "volumeInfo": {
+                "title": "Dune",
+                "authors": ["Frank Herbert"],
+                "publisher": "ACE Books",
+                "publishedDate": "1990-08-01",
+                "description": "Une épopée sur la planète Arrakeen.",
+                "language": "en",
+                "industryIdentifiers": [
+                  { "type": "ISBN_10", "identifier": "0441013597" },
+                  { "type": "ISBN_13", "identifier": "9780441013593" }
+                ]
+              }
+            },
+            {
+              "kind": "volume",
+              "volumeInfo": { "title": "Volume minimal" }
+            },
+            { "kind": "volume", "id": "sans-volumeInfo" }
+          ]
+        }
+        """;
+
+    [Fact]
+    public void ParseSearchResults_Complet()
+    {
+        var matches = GoogleBooksProvider.ParseSearchResults(FullResponse);
+
+        Assert.Equal(2, matches.Count); // l'item sans volumeInfo est ignoré
+        var match = matches[0];
+        Assert.Equal("Google Books", match.Provider);
+        Assert.Equal("Dune", match.Title);
+        Assert.Equal(new[] { "Frank Herbert" }, match.Authors);
+        Assert.Equal("ACE Books", match.Publisher);
+        Assert.Equal("1990-08-01", match.PublishedDate);
+        Assert.Equal("Une épopée sur la planète Arrakeen.", match.Description);
+        Assert.Equal("en", match.Language);
+        Assert.Equal("9780441013593", match.Isbn); // ISBN-13 préféré à l'ISBN-10
+    }
+
+    [Fact]
+    public void ParseSearchResults_ChampsAbsentsRetournentNull()
+    {
+        var matches = GoogleBooksProvider.ParseSearchResults(FullResponse);
+
+        var minimal = matches[1];
+        Assert.Equal("Volume minimal", minimal.Title);
+        Assert.Empty(minimal.Authors);
+        Assert.Null(minimal.Publisher);
+        Assert.Null(minimal.PublishedDate);
+        Assert.Null(minimal.Description);
+        Assert.Null(minimal.Language);
+        Assert.Null(minimal.Isbn);
+    }
+
+    [Fact]
+    public void ParseSearchResults_SansItemsRetourneUneListeVide()
+    {
+        Assert.Empty(GoogleBooksProvider.ParseSearchResults("""{"totalItems": 0}"""));
+    }
+
+    [Fact]
+    public void ParseSearchResults_JsonInvalideLeveUneException()
+    {
+        // JsonDocument.Parse lève JsonReaderException (sous-classe de JsonException).
+        Assert.ThrowsAny<JsonException>(() => GoogleBooksProvider.ParseSearchResults("pas du json"));
+    }
+
+    [Fact]
+    public void BuildSearchUrl_RequeteIsbnUtiliseLePrefixeIsbn()
+    {
+        var url = GoogleBooksProvider.BuildSearchUrl("978-0-441-01359-3");
+
+        Assert.StartsWith("https://www.googleapis.com/books/v1/volumes?", url);
+        Assert.Contains("q=isbn%3A9780441013593", url);
+        Assert.Contains("maxResults=20", url);
+    }
+
+    [Fact]
+    public void BuildSearchUrl_RequeteTexteLibreEstEchoappee()
+    {
+        var url = GoogleBooksProvider.BuildSearchUrl("Dune Herbert");
+
+        Assert.Contains("q=Dune%20Herbert", url);
+    }
+}

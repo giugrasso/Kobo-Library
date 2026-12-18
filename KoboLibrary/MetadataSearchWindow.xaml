@@ -1,0 +1,75 @@
+<Window x:Class="KoboLibrary.MetadataSearchWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Rechercher des métadonnées" Height="620" Width="780" MinHeight="480" MinWidth="620"
+        Background="{StaticResource BackgroundBrush}" Foreground="{StaticResource TextBrush}"
+        WindowStartupLocation="CenterOwner">
+    <Grid Margin="22,20,22,20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <StackPanel>
+            <TextBlock Text="Rechercher des métadonnées" FontSize="20" FontWeight="Bold"/>
+            <TextBlock TextWrapping="Wrap" FontSize="11" Foreground="{StaticResource MutedBrush}" Margin="0,5,0,0"
+                       Text="Google Books et Open Library (API officielles). Seul le titre ou l'ISBN est envoyé — jamais le fichier EPUB. La série et le tome ne sont pas fournis par ces services : ils sont conservés tels quels ou se corrigent à la main."/>
+        </StackPanel>
+
+        <Grid Grid.Row="1" Margin="0,16,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBox x:Name="QueryBuilder" Height="38" Padding="10,8" FontSize="13"
+                     Background="#202630" Foreground="{StaticResource TextBrush}" BorderThickness="0"
+                     VerticalContentAlignment="Center"
+                     ToolTip="Titre, auteur ou ISBN"/>
+            <Button x:Name="SearchButton" Grid.Column="1" Content="Rechercher" Margin="10,0,0,0" Padding="22,10"
+                    Background="#1A9FFF" Foreground="White" FontWeight="SemiBold" IsDefault="True"
+                    Click="SearchButton_Click"/>
+        </Grid>
+
+        <TextBlock x:Name="StatusText" Grid.Row="2" Margin="2,12,2,10" TextWrapping="Wrap"
+                   Foreground="{StaticResource MutedBrush}" FontSize="11"/>
+
+        <Border Grid.Row="3" Background="#151920" CornerRadius="6">
+            <ListBox x:Name="ResultsList" Background="Transparent" BorderThickness="0"
+                     Foreground="{StaticResource TextBrush}"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                     SelectionChanged="ResultsList_SelectionChanged"
+                     MouseDoubleClick="ResultsList_MouseDoubleClick">
+                <ListBox.ItemContainerStyle>
+                    <Style TargetType="ListBoxItem">
+                        <Setter Property="Padding" Value="12,9"/>
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                    </Style>
+                </ListBox.ItemContainerStyle>
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel>
+                            <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="13" TextWrapping="Wrap"/>
+                            <TextBlock Text="{Binding AuthorsLabel}" Foreground="{StaticResource MutedBrush}"
+                                       FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap"/>
+                            <TextBlock Text="{Binding DetailsLabel}" Foreground="#66C0F4"
+                                       FontSize="10" Margin="0,3,0,0"/>
+                        </StackPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </Border>
+
+        <Grid Grid.Row="4" Margin="0,14,0,0">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button x:Name="ApplyButton" Content="Appliquer" IsEnabled="False" MinWidth="120"
+                        Background="#1A9FFF" Foreground="White" FontWeight="SemiBold"
+                        ToolTip="Remplit les champs de la fiche ouvrage avec les valeurs fournies"
+                        Click="ApplyButton_Click"/>
+                <Button Content="Fermer" IsCancel="True" MinWidth="100" Margin="10,0,0,0" Background="#2B3543"/>
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Window>

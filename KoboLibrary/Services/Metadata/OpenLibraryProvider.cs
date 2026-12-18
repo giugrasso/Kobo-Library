@@ -1,0 +1,101 @@
+using System.Net.Http;
+using System.Text.Json;
+using KoboLibrary.Models;
+
+namespace KoboLibrary.Services.Metadata;
+
+/// <summary>
+/// API de recherche Open Library (officielle, sans clé). Le paramètre « fields »
+/// allège la réponse. La recherche ne renvoie pas de description : elle reste
+/// null. Règle projet : seul le titre ou l'ISBN est envoyé, jamais le fichier EPUB.
+/// </summary>
+public sealed class OpenLibraryProvider : IMetadataProvider
+{
+    public const string ProviderName = "Open Library";
+    private const string Endpoint = "https://openlibrary.org/search.json";
+    private const string Fields = "key,title,author_name,first_publish_year,publisher,isbn,language";
+
+    private static readonly HttpClient Http = MetadataJson.CreateHttp();
+
+    public string Name => ProviderName;
+
+    public async Task<IReadOnlyList<MetadataMatch>> SearchAsync(string query, CancellationToken cancellationToken = default)
+    {
+        var url = BuildSearchUrl(query);
+        using var response = await Http.GetAsync(url, cancellationToken);
+        response.EnsureSuccessStatusCode();
+
+        var json = await response.Content.ReadAsStringAsync(cancellationToken);
+        return ParseSearchResults(json);
+    }
+
+    /// <summary>Construit l'URL de recherche ; une requête « ISBN-like » devient « isbn:… ».</summary>
+    public static string BuildSearchUrl(string query)
+    {
+        var term = MetadataQuery.IsIsbnLike(query)
+            ? $"isbn:{MetadataQuery.CompactIsbn(query)}"
+            : query.Trim();
+
+        return $"{Endpoint}?q={Uri.EscapeDataString(term)}&limit=20&fields={Fields}";
+    }
+
+    /// <summary>Parse la réponse de l'API (« docs[] »). Fonction pure, testable sans réseau.</summary>
+    public static IReadOnlyList<MetadataMatch> ParseSearchResults(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        if (!document.RootElement.TryGetProperty("docs", out var docs)
+            || docs.ValueKind != JsonValueKind.Array)
+            return [];
+
+        var matches = new List<MetadataMatch>();
+        foreach (var doc in docs.EnumerateArray())
+        {
+            matches.Add(new MetadataMatch
+            {
+                Provider = ProviderName,
+                Title = MetadataJson.ReadString(doc, "title"),
+                Authors = MetadataJson.ReadStringArray(doc, "author_name"),
+                Publisher = MetadataJson.ReadStringArray(doc, "publisher").FirstOrDefault(),
+                PublishedDate = ReadYear(doc),
+                Language = MetadataJson.ReadStringArray(doc, "language").FirstOrDefault(),
+                Isbn = ReadIsbn(doc)
+            });
+        }
+
+        return matches;
+    }
+
+    private static string? ReadYear(JsonElement doc)
+    {
+        if (!doc.TryGetProperty("first_publish_year", out var value) || value.ValueKind != JsonValueKind.Number)
+            return null;
+
+        var year = value.GetInt32();
+        return year > 0 ? year.ToString() : null;
+    }
+
+    /// <summary>Un ISBN-13 valide (13 chiffres) est préféré, sinon le premier ISBN déclaré.</summary>
+    private static string? ReadIsbn(JsonElement doc)
+    {
+        if (!doc.TryGetProperty("isbn", out var isbn) || isbn.ValueKind != JsonValueKind.Array)
+            return null;
+
+        string? first = null;
+        foreach (var element in isbn.EnumerateArray())
+        {
+            if (element.ValueKind != JsonValueKind.String)
+                continue;
+
+            var value = element.GetString();
+            if (string.IsNullOrWhiteSpace(value))
+                continue;
+
+            value = value.Trim();
+            first ??= value;
+            if (value.Length == 13 && value.All(char.IsDigit))
+                return value;
+        }
+
+        return first;
+    }
+}

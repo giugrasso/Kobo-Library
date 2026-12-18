@@ -24,6 +24,11 @@ non testée sur une vraie Clara BW ne doit pas être présentée comme disponibl
   `Services/LibraryService.cs`, `Services/Epub/EpubService.cs`,
   `Services/BookQuery.cs` (filtre/tri/regroupement purs, testable — l'UI ne
   fait que mapper les textes des ComboBox),
+  `Services/Metadata/` (fournisseurs Google Books + Open Library :
+  `IMetadataProvider`, parsing en méthodes `static` pures testables sans
+  réseau, `MetadataSearchService` qui fusionne les résultats et isole les
+  erreurs par fournisseur ; `MetadataSearchWindow` renvoie un
+  `MetadataMatch` à `BookDetailWindow` qui remplit ses champs),
   `Data/LibraryDatabase.cs` + `Data/BookRepository.cs` (SQLite via
   `Microsoft.Data.Sqlite`), `BookDetailWindow` (fiche ouvrage) et
   `Converters/CoverPathToImageConverter.cs`. Ne pas inventer de couches
@@ -74,6 +79,14 @@ désactiver le nullable pour les faire disparaître.
 - L'ISBN n'est extrait de l'OPF que depuis un `dc:identifier` dont l'attribut
   `scheme` (EPUB 3) ou `opf:scheme` (EPUB 2) mentionne ISBN. Pas de
   reconnaissance par motif dans le texte — sinon un faux ISBN serait persisté.
+- Le `KoboLibrary.GlobalUsings.g.cs` généré dans `obj/` peut être périmé
+  (il a manqué `System.Net.Http`/`System.IO` un build, d'où des CS0246
+  trompeurs alors qu'`ImplicitUsings=enable`). Convention du dépôt : toujours
+  ajouter les `using` explicites dans les nouveaux fichiers ; si un type
+  « introuvable » semble anormal, faire un `dotnet clean` avant de conclure.
+- `Assert.Throws<JsonException>` d xUnit exige une correspondance EXACTE du
+  type : `JsonDocument.Parse` lève `JsonReaderException` (sous-classe).
+  Utiliser `Assert.ThrowsAny<JsonException>` pour les erreurs de parsing.
 
 ## Règles projet non négociables
 
@@ -93,7 +106,9 @@ désactiver le nullable pour les faire disparaître.
 ## Roadmap
 
 Étapes 1 (métadonnées OPF + couvertures), 2 (persistance SQLite), 3 (fiche
-ouvrage + édition des métadonnées, schéma SQLite v2 avec colonne `isbn`) et
-4 (vue regroupée par auteur/série, `BookQuery` + `BookGroup`) terminées et
-testées (50 tests). Voir « Prochaines étapes » du `README.md` : fournisseurs
-de métadonnées → Kobo. Ne pas traiter ces étapes comme déjà faites.
+ouvrage + édition des métadonnées, schéma SQLite v2 avec colonne `isbn`),
+4 (vue regroupée par auteur/série, `BookQuery` + `BookGroup`) et 5
+(fournisseurs de métadonnées Google Books + Open Library, couche
+`Services/Metadata`, 66 tests) terminées. Voir « Prochaines étapes » du
+`README.md` : téléchargement de la couverture fournisseur → Kobo. Ne pas
+traiter ces étapes comme déjà faites.

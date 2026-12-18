@@ -108,11 +108,23 @@
         <StackPanel Grid.Row="2" Margin="0,14,0,0">
             <TextBlock TextWrapping="Wrap" FontSize="11" Foreground="{StaticResource MutedBrush}"
                        Text="Les corrections sont enregistrées dans la bibliothèque (base SQLite). Elles seront écrites dans une copie de l'EPUB lors de l'export ou du transfert vers la liseuse — le fichier d'origine n'est jamais modifié."/>
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
-                <Button Content="Annuler" IsCancel="True" MinWidth="110" Background="#2B3543"/>
-                <Button x:Name="SaveButton" Content="Enregistrer" IsDefault="True" MinWidth="140" Margin="10,0,0,0"
-                        Background="#1A9FFF" Foreground="White" FontWeight="SemiBold" Click="SaveButton_Click"/>
-            </StackPanel>
+            <Grid Margin="0,14,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Button x:Name="SearchMetadataButton" Grid.Column="0" Content="🔍  Rechercher des métadonnées…"
+                        Background="#2B3543" Click="SearchMetadataButton_Click"
+                        ToolTip="Google Books et Open Library (API officielles) — titre/ISBN envoyés, jamais le fichier EPUB"/>
+                <TextBlock x:Name="MetadataStatusText" Grid.Column="1" Margin="12,0" TextWrapping="Wrap"
+                           VerticalAlignment="Center" Foreground="#8FD2FA" FontSize="11"/>
+                <StackPanel Grid.Column="2" Orientation="Horizontal">
+                    <Button Content="Annuler" IsCancel="True" MinWidth="110" Background="#2B3543"/>
+                    <Button x:Name="SaveButton" Content="Enregistrer" IsDefault="True" MinWidth="140" Margin="10,0,0,0"
+                            Background="#1A9FFF" Foreground="White" FontWeight="SemiBold" Click="SaveButton_Click"/>
+                </StackPanel>
+            </Grid>
         </StackPanel>
     </Grid>
 </Window>
