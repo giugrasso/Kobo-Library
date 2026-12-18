@@ -60,6 +60,16 @@ internal static class EpubBuilder
         return memory.ToArray();
     }
 
+    /// <summary>EPUB avec titre et identifiant propres : chaque appel produit un
+    /// contenu unique (utile pour tester l'import et la détection de doublons).</summary>
+    public static byte[] BuildBook(string title, string uid)
+    {
+        var opf = DefaultOpf
+            .Replace("urn:uuid:11111111-2222-3333-4444-555555555555", $"urn:uuid:{uid}")
+            .Replace("<dc:title>Titre de test</dc:title>", $"<dc:title>{title}</dc:title>");
+        return Build(opfContent: opf);
+    }
+
     public static void AddEntry(ZipArchive archive, string entryPath, string content)
     {
         var entry = archive.CreateEntry(entryPath);

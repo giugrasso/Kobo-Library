@@ -6,6 +6,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using Microsoft.Win32;
 using KoboLibrary.Converters;
+using KoboLibrary.Data;
 using KoboLibrary.Models;
 using KoboLibrary.Services;
 using KoboLibrary.Services.Epub;
@@ -16,7 +17,12 @@ public partial class MainWindow : Window
 {
     private readonly LibraryService _library = new();
     private readonly EpubService _epub = new();
+    private readonly EpubImportService _import;
     private readonly ObservableCollection<Book> _books = new();
+
+    // Surveillance du dossier d'import automatique (null = arrêtée).
+    private EpubFolderWatcher? _folderWatcher;
+    private int _autoImportCount;
 
     // Sélection : la vue est un ItemsControl à regroupement manuel (pas de
     // sélection native), donc elle est tenue à la main. _displayedBooks conserve
@@ -39,9 +45,18 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        _import = new EpubImportService(_library, _epub);
         LibraryPathText.Text = $"Bibliothèque : {_library.LibraryRoot}";
         LoadPersistedBooks();
         RefreshView();
+        RestoreWatchFolder();
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _folderWatcher?.Dispose();
+        _folderWatcher = null;
+        base.OnClosed(e);
     }
 
     private void LoadPersistedBooks()
@@ -74,18 +89,20 @@ public partial class MainWindow : Window
             return;
 
         ImportButton.IsEnabled = false;
+        ImportFolderButton.IsEnabled = false;
         var buttonContent = ImportButton.Content;
         ImportButton.Content = "Import en cours…";
 
-        ImportResult result;
+        EpubImportService.ImportReport result;
         try
         {
             // Copie des fichiers, lecture EPUB et écriture des couvertures : hors thread UI.
-            result = await Task.Run(() => ImportFiles(dialog.FileNames));
+            result = await _import.ImportFilesAsync(dialog.FileNames);
         }
         finally
         {
             ImportButton.IsEnabled = true;
+            ImportFolderButton.IsEnabled = true;
             ImportButton.Content = buttonContent;
         }
 
@@ -93,68 +110,148 @@ public partial class MainWindow : Window
             _books.Add(book);
 
         RefreshView();
+        ShowImportSummary(result);
+    }
 
-        if (result.Failures.Count == 0)
+    /// <summary>Import d'un dossier d'EPUB : les fichiers présents au premier
+    /// niveau sont importés immédiatement (doublons ignorés), puis le dossier
+    /// est surveillé — tout nouveau fichier EPUB y apparaissant est importé
+    /// automatiquement. Le dossier est persisté (réglage watch_folder) et la
+    /// surveillance reprend au prochain démarrage.</summary>
+    private async void ImportFolderButton_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFolderDialog
+        {
+            Title = "Importer un dossier d'EPUB"
+        };
+
+        if (dialog.ShowDialog(this) != true)
+            return;
+
+        var folder = dialog.FolderName;
+
+        ImportButton.IsEnabled = false;
+        ImportFolderButton.IsEnabled = false;
+        var buttonContent = ImportFolderButton.Content;
+        ImportFolderButton.Content = "Import en cours…";
+
+        EpubImportService.ImportReport result;
+        try
+        {
+            result = await _import.ImportFilesAsync(EpubImportService.ListEpubFiles(folder));
+        }
+        catch (Exception ex)
         {
             MessageBox.Show(
-                $"{result.Books.Count} fichier(s) EPUB importé(s) dans votre bibliothèque.",
+                $"Impossible d'importer le dossier :\n{ex.Message}",
+                "Erreur d'import", MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
+        finally
+        {
+            ImportButton.IsEnabled = true;
+            ImportFolderButton.IsEnabled = true;
+            ImportFolderButton.Content = buttonContent;
+        }
+
+        foreach (var book in result.Books)
+            _books.Add(book);
+
+        RefreshView();
+        ShowImportSummary(result);
+
+        StartFolderWatch(folder);
+    }
+
+    private void ShowImportSummary(EpubImportService.ImportReport result)
+    {
+        if (result.Failures.Count == 0)
+        {
+            var note = result.Ignored.Count > 0
+                ? $"\n\n{result.Ignored.Count} doublon(s) ignoré(s) : {SummarizeList(result.Ignored)}"
+                : "";
+            MessageBox.Show(
+                $"{result.Books.Count} fichier(s) EPUB importé(s) dans votre bibliothèque.{note}",
                 "Importation terminée", MessageBoxButton.OK, MessageBoxImage.Information);
         }
         else
         {
             var details = string.Join("\n", result.Failures.Select(f => $"• {f}"));
+            var note = result.Ignored.Count > 0
+                ? $"\n\n{result.Ignored.Count} doublon(s) ignoré(s) : {SummarizeList(result.Ignored)}"
+                : "";
             MessageBox.Show(
-                $"{result.Books.Count} livre(s) importé(s).\n\nÉchec(s) :\n{details}",
+                $"{result.Books.Count} livre(s) importé(s).\n\nÉchec(s) :\n{details}{note}",
                 "Importation avec avertissements", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
-    private ImportResult ImportFiles(string[] sourcePaths)
+    /// <summary>Résume une liste pour un message : 5 premiers noms, puis « … ».</summary>
+    private static string SummarizeList(List<string> items) =>
+        items.Count <= 5 ? string.Join(", ", items) : string.Join(", ", items.Take(5)) + "…";
+
+    // ---- Surveillance du dossier d'import automatique -------------------------
+
+    /// <summary>Reprend la surveillance au démarrage si un dossier a été choisi.
+    /// Si le dossier n'existe plus (déplacé, débranché…), le réglage obsolète
+    /// est supprimé en silence.</summary>
+    private void RestoreWatchFolder()
     {
-        var books = new List<Book>();
-        var failures = new List<string>();
+        var saved = _library.Settings.Get(SettingsRepository.WatchFolder);
+        if (string.IsNullOrWhiteSpace(saved))
+            return;
 
-        foreach (var file in sourcePaths)
+        if (!Directory.Exists(saved))
         {
-            try
-            {
-                var imported = _library.ImportEpub(file);
-                var metadata = _epub.ReadMetadata(imported.Path);
-                var coverPath = _library.SaveCover(imported.Path, metadata.CoverImage, metadata.CoverMimeType);
-
-                var book = new Book
-                {
-                    Title = string.IsNullOrWhiteSpace(metadata.Title)
-                        ? Path.GetFileNameWithoutExtension(imported.Path)
-                        : metadata.Title!,
-                    Author = metadata.Authors.Count > 0
-                        ? string.Join(", ", metadata.Authors)
-                        : Book.PlaceholderAuthor,
-                    Series = metadata.Series ?? "",
-                    VolumeNumber = metadata.VolumeNumber ?? "",
-                    Identifier = metadata.Identifier,
-                    Language = metadata.Language,
-                    Publisher = metadata.Publisher,
-                    PublishedDate = metadata.PublishedDate,
-                    Description = metadata.Description,
-                    FilePath = imported.Path,
-                    CoverPath = coverPath ?? "",
-                    ContentHash = imported.ContentHash // détection des ré-importations
-                };
-
-                _library.Books.Add(book); // persistance SQLite
-                books.Add(book);
-            }
-            catch (Exception ex)
-            {
-                failures.Add($"{Path.GetFileName(file)} : {ex.Message}");
-            }
+            _library.Settings.Delete(SettingsRepository.WatchFolder);
+            return;
         }
 
-        return new ImportResult(books, failures);
+        StartFolderWatch(saved);
     }
 
-    private sealed record ImportResult(List<Book> Books, List<string> Failures);
+    private void StartFolderWatch(string folder)
+    {
+        _folderWatcher?.Dispose();
+        _folderWatcher = new EpubFolderWatcher(_library, _epub);
+
+        // Les événements du watcher viennent de threads d'arrière-plan.
+        _folderWatcher.BookImported += book => Dispatcher.BeginInvoke(() =>
+        {
+            _books.Add(book);
+            _autoImportCount++;
+            UpdateWatchStatus(folder);
+            RefreshView();
+        });
+        _folderWatcher.ImportFailed += message => Dispatcher.BeginInvoke(() =>
+            WatchStatusText.Text = $"Surveillance — échec d'import : {message}");
+
+        _folderWatcher.Start(folder);
+        _library.Settings.Set(SettingsRepository.WatchFolder, folder);
+        _autoImportCount = 0;
+        UpdateWatchStatus(folder);
+        StopWatchButton.Visibility = Visibility.Visible;
+    }
+
+    private void UpdateWatchStatus(string folder)
+    {
+        WatchStatusText.Text = _autoImportCount > 0
+            ? $"Surveillance : {folder} — {_autoImportCount} importation(s) automatique(s)"
+            : $"Surveillance : {folder}";
+    }
+
+    /// <summary>Arrêt explicite : la surveillance s'arrête et le réglage est
+    /// retiré (elle ne reprend pas au prochain démarrage). L'utilisateur la
+    /// réactive via « Importer un dossier… ».</summary>
+    private void StopWatchButton_Click(object sender, RoutedEventArgs e)
+    {
+        _folderWatcher?.Dispose();
+        _folderWatcher = null;
+        _library.Settings.Delete(SettingsRepository.WatchFolder);
+        _autoImportCount = 0;
+        WatchStatusText.Text = "";
+        StopWatchButton.Visibility = Visibility.Collapsed;
+    }
 
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e) => RefreshView();
 

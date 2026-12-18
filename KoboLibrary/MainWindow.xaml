@@ -182,8 +182,14 @@
                     <TextBlock Text="Retrouvez et organisez tous vos ouvrages." Foreground="{StaticResource MutedBrush}"
                                Margin="0,5,0,0" FontSize="13"/>
                 </StackPanel>
-                <Button x:Name="ImportButton" Grid.Column="1" Content="＋  Importer des EPUB" Background="#1A9FFF"
-                        Foreground="White" FontWeight="SemiBold" Padding="18,12" Click="ImportButton_Click"/>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="ImportFolderButton" Content="📁  Importer un dossier…" Background="#2B3543"
+                            Foreground="White" FontWeight="SemiBold" Padding="14,12" Margin="0,0,10,0"
+                            Click="ImportFolderButton_Click"
+                            ToolTip="Copie les EPUB du dossier dans la bibliothèque, puis importe automatiquement ceux qui y apparaissent"/>
+                    <Button x:Name="ImportButton" Content="＋  Importer des EPUB" Background="#1A9FFF"
+                            Foreground="White" FontWeight="SemiBold" Padding="18,12" Click="ImportButton_Click"/>
+                </StackPanel>
             </Grid>
 
             <Grid Grid.Row="1" Margin="0,28,0,20">
@@ -289,6 +295,15 @@
                                VerticalAlignment="Center"/>
                     <TextBlock Text="KOBO LIBRARY  ·  VERSION 0.1" Foreground="{StaticResource MutedBrush}"
                                FontSize="10" DockPanel.Dock="Right"/>
+                    <!-- État de la surveillance du dossier d'import automatique. -->
+                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" Margin="0,0,16,0">
+                        <TextBlock x:Name="WatchStatusText" Foreground="#8FD2FA" FontSize="10"
+                                    VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="420"/>
+                        <Button x:Name="StopWatchButton" Content="Arrêter la surveillance" Background="Transparent"
+                                FontSize="10" Padding="8,3" Margin="10,0,0,0" VerticalAlignment="Center"
+                                Visibility="Collapsed" Click="StopWatchButton_Click"
+                                ToolTip="Arrêter l'import automatique des nouveaux EPUB du dossier"/>
+                    </StackPanel>
                 </DockPanel>
             </Border>
         </Grid>
