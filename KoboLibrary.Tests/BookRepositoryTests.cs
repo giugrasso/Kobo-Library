@@ -84,6 +84,29 @@ public class BookRepositoryTests : IDisposable
     }
 
     [Fact]
+    public void DrapeauxEnrichissementDefautFauxPuisPersistes()
+    {
+        var repository = CreateRepository();
+
+        // Un import brut (EpubImportService) ne renseigne pas les drapeaux :
+        // les badges « Métadonnées/Vignette importées » restent éteints.
+        var livre = CreateBook("brut.epub");
+        repository.Add(livre);
+        var charge = Assert.Single(repository.GetAll());
+        Assert.False(charge.MetadataEnriched);
+        Assert.False(charge.CoverEnriched);
+
+        // Enrichi depuis un fournisseur puis enregistré : les drapeaux persistent.
+        charge.MetadataEnriched = true;
+        charge.CoverEnriched = true;
+        Assert.True(repository.Update(charge));
+
+        var reload = Assert.Single(repository.GetAll());
+        Assert.True(reload.MetadataEnriched);
+        Assert.True(reload.CoverEnriched);
+    }
+
+    [Fact]
     public void GetAllSurBaseFraicheRetourneUneListeVide()
     {
         var repository = CreateRepository();
@@ -233,7 +256,7 @@ public class BookRepositoryTests : IDisposable
         using (var command = connection.CreateCommand())
         {
             command.CommandText = "PRAGMA user_version;";
-            Assert.Equal(5L, (long)command.ExecuteScalar()!);
+            Assert.Equal(6L, (long)command.ExecuteScalar()!);
 
             command.CommandText = "PRAGMA table_info(Books);";
             var colonnes = new List<string>();
@@ -243,6 +266,8 @@ public class BookRepositoryTests : IDisposable
             Assert.Contains("isbn", colonnes);
             Assert.Contains("content_hash", colonnes);
             Assert.Contains("notes", colonnes);
+            Assert.Contains("metadata_enriched", colonnes);
+            Assert.Contains("cover_enriched", colonnes);
         }
 
         // La base migrée reste utilisable par le dépôt.
@@ -258,7 +283,7 @@ public class BookRepositoryTests : IDisposable
         {
             using var command = connection.CreateCommand();
             command.CommandText = "PRAGMA user_version;";
-            Assert.Equal(5L, (long)command.ExecuteScalar()!);
+            Assert.Equal(6L, (long)command.ExecuteScalar()!);
         }
 
         Assert.True(File.Exists(DatabasePath));

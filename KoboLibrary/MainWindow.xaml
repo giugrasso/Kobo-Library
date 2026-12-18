@@ -68,15 +68,16 @@
                                FontSize="11" Margin="2,4,2,0" TextTrimming="CharacterEllipsis"/>
                     <TextBlock Text="{Binding SeriesLabel}" Foreground="#66C0F4" FontSize="10"
                                Margin="2,5,2,0" TextTrimming="CharacterEllipsis"/>
-                    <!-- Indices d'état : affichés seulement quand l'info est présente. -->
+                    <!-- Indices d'état : affichés seulement quand le livre a été
+                         enrichi depuis un fournisseur (pas par l'import brut). -->
                     <WrapPanel Margin="2,7,2,0">
                         <Border Background="#1D3527" CornerRadius="3" Padding="5,2" Margin="0,0,5,3"
-                                ToolTip="Auteur identifié — métadonnées issues de l'EPUB ou d'un fournisseur">
+                                ToolTip="Métadonnées appliquées depuis un fournisseur (Google Books / Open Library)">
                             <Border.Style>
                                 <Style TargetType="Border">
                                     <Setter Property="Visibility" Value="Collapsed"/>
                                     <Style.Triggers>
-                                        <DataTrigger Binding="{Binding HasIdentifiedMetadata}" Value="True">
+                                        <DataTrigger Binding="{Binding MetadataEnriched}" Value="True">
                                             <Setter Property="Visibility" Value="Visible"/>
                                         </DataTrigger>
                                     </Style.Triggers>
@@ -85,12 +86,12 @@
                             <TextBlock Text="✓ Métadonnées importées" FontSize="9" Foreground="#82C99D"/>
                         </Border>
                         <Border Background="#22344A" CornerRadius="3" Padding="5,2" Margin="0,0,5,3"
-                                ToolTip="Couverture importée depuis l'EPUB ou téléchargée depuis un fournisseur">
+                                ToolTip="Couverture téléchargée depuis un fournisseur">
                             <Border.Style>
                                 <Style TargetType="Border">
                                     <Setter Property="Visibility" Value="Collapsed"/>
                                     <Style.Triggers>
-                                        <DataTrigger Binding="{Binding HasCover}" Value="True">
+                                        <DataTrigger Binding="{Binding CoverEnriched}" Value="True">
                                             <Setter Property="Visibility" Value="Visible"/>
                                         </DataTrigger>
                                     </Style.Triggers>
@@ -334,12 +335,12 @@
                     <WrapPanel Margin="0,10,0,0">
                         <Border x:Name="PreviewMetadataBadge" Background="#1D3527" CornerRadius="3"
                                 Padding="5,2" Margin="0,0,5,3" Visibility="Collapsed"
-                                ToolTip="Auteur identifié — métadonnées issues de l'EPUB ou d'un fournisseur">
+                                ToolTip="Métadonnées appliquées depuis un fournisseur (Google Books / Open Library)">
                             <TextBlock Text="✓ Métadonnées importées" FontSize="9" Foreground="#82C99D"/>
                         </Border>
                         <Border x:Name="PreviewCoverBadge" Background="#22344A" CornerRadius="3"
                                 Padding="5,2" Margin="0,0,5,3" Visibility="Collapsed"
-                                ToolTip="Couverture importée depuis l'EPUB ou téléchargée depuis un fournisseur">
+                                ToolTip="Couverture téléchargée depuis un fournisseur">
                             <TextBlock Text="🖼 Vignette importée" FontSize="9" Foreground="#8FD2FA"/>
                         </Border>
                     </WrapPanel>

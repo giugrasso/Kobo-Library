@@ -19,6 +19,12 @@ public partial class BookDetailWindow : Window
     private readonly MetadataSearchService _metadataSearch;
     private readonly GoogleBooksProvider _googleBooks;
 
+    // Enrichissement fournisseur en attente d'enregistrement : le badge
+    // n'est activé (et persisté) que si l'utilisateur valide par « Enregistrer »
+    // — un « Annuler » ne doit rien changer.
+    private bool _matchApplied;
+    private string? _appliedCoverPath;
+
     public BookDetailWindow(Book book, LibraryService library)
     {
         InitializeComponent();
@@ -80,6 +86,15 @@ public partial class BookDetailWindow : Window
         _book.PublishedDate = NullIfEmpty(PublishedDateBox.Text);
         _book.Description = NullIfEmpty(DescriptionBox.Text);
         _book.Notes = NotesBox.Text.Trim();
+
+        // Badges d'enrichissement : activés seulement si des métadonnées (ou une
+        // couverture) fournisseur ont été appliquées ET que l'utilisateur enregistre.
+        if (_matchApplied)
+        {
+            _book.MetadataEnriched = true;
+            if (_appliedCoverPath is not null)
+                _book.CoverEnriched = true;
+        }
 
         try
         {
@@ -172,8 +187,12 @@ public partial class BookDetailWindow : Window
         MetadataStatusText.Text = $"Métadonnées « {match.Provider} » appliquées" +
             (coverPath is not null ? " · couverture mise à jour" : "") +
             seriesNote +
-            " — vérifie puis enregistre. Open Library et la plupart des notices " +
-            "Google ne renseignent ni la série ni le tome : à saisir à la main si besoin.";
+            " — vérifie puis enregistre (le badge « Métadonnées importées » sera actif). " +
+            "Open Library et la plupart des notices Google ne renseignent ni la série " +
+            "ni le tome : à saisir à la main si besoin.";
+
+        _matchApplied = true;
+        _appliedCoverPath = coverPath;
     }
 
     private static string? NullIfEmpty(string value)

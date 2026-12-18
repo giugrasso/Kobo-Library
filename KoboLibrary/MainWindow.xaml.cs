@@ -623,8 +623,8 @@ public partial class MainWindow : Window
             ? "Pas de résumé."
             : book.Description;
 
-        PreviewMetadataBadge.Visibility = book.HasIdentifiedMetadata ? Visibility.Visible : Visibility.Collapsed;
-        PreviewCoverBadge.Visibility = book.HasCover ? Visibility.Visible : Visibility.Collapsed;
+        PreviewMetadataBadge.Visibility = book.MetadataEnriched ? Visibility.Visible : Visibility.Collapsed;
+        PreviewCoverBadge.Visibility = book.CoverEnriched ? Visibility.Visible : Visibility.Collapsed;
 
         PreviewInitialsText.Text = book.Initials;
         // Chargement via flux (jamais par URI : les noms de fichiers contiennent

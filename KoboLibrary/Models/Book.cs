@@ -11,8 +11,8 @@ namespace KoboLibrary.Models;
 /// </summary>
 public sealed class Book : INotifyPropertyChanged
 {
-    /// <summary>Auteur affiché quand aucun auteur n'est identifié. Sert aussi de
-    /// critère au badge « Métadonnées importées » (voir <see cref="HasIdentifiedMetadata"/>).</summary>
+    /// <summary>Auteur affiché quand aucun auteur n'est identifié. Remis en
+    /// place par l'édition groupée quand le champ auteur est effacé.</summary>
     public const string PlaceholderAuthor = "Métadonnées à identifier";
 
     /// <summary>Identifiant SQLite (0 tant que le livre n'est pas persisté).</summary>
@@ -31,6 +31,16 @@ public sealed class Book : INotifyPropertyChanged
 
     /// <summary>Notes personnelles de l'ouvrage (migration v5).</summary>
     public string Notes { get; set; } = "";
+
+    /// <summary>Les métadonnées ont été appliquées depuis un fournisseur
+    /// (Google Books / Open Library) — pilote le badge « Métadonnées
+    /// importées » (migration v6). L'import brut d'un EPUB ne compte pas.</summary>
+    public bool MetadataEnriched { get; set; }
+
+    /// <summary>La couverture a été téléchargée depuis un fournisseur — pilote
+    /// le badge « Vignette importée » (migration v6). Une couverture extraite
+    /// de l'EPUB à l'import ne compte pas.</summary>
+    public bool CoverEnriched { get; set; }
 
     public string FilePath { get; set; } = "";
     public string CoverPath { get; set; } = "";
@@ -63,11 +73,6 @@ public sealed class Book : INotifyPropertyChanged
         .Take(2).Select(p => char.ToUpperInvariant(p[0])));
 
     public bool HasCover => !string.IsNullOrEmpty(CoverPath);
-
-    /// <summary>Le badge « Métadonnées importées » s'affiche quand l'auteur a
-    /// été identifié (différent du placeholder posé à l'import sans métadonnées).</summary>
-    public bool HasIdentifiedMetadata =>
-        !string.IsNullOrWhiteSpace(Author) && Author != PlaceholderAuthor;
 
     /// <summary>Série avec numéro de tome s'il est connu (ex. « Foundation #2 »).</summary>
     public string SeriesLabel =>

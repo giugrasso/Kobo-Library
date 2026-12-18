@@ -7,26 +7,15 @@ namespace KoboLibrary.Tests;
 public class BookTests
 {
     [Fact]
-    public void HasIdentifiedMetadataEstVraiSeulementSiAuteurIdentifie()
+    public void DrapeauxEnrichissementDefautFauxMemeSiAuteurEtCouverturePresents()
     {
-        var livre = new Book { Author = "Ursula K. Le Guin" };
-        Assert.True(livre.HasIdentifiedMetadata);
-
-        livre.Author = Book.PlaceholderAuthor;
-        Assert.False(livre.HasIdentifiedMetadata);
-
-        livre.Author = "";
-        Assert.False(livre.HasIdentifiedMetadata);
-
-        livre.Author = "   ";
-        Assert.False(livre.HasIdentifiedMetadata);
-    }
-
-    [Fact]
-    public void HasIdentifiedMetadataNuitPasAuxAutresBadges()
-    {
-        var livre = new Book { Author = Book.PlaceholderAuthor, CoverPath = "C:\\Covers\\livre.jpg" };
-        Assert.False(livre.HasIdentifiedMetadata);
+        // Un import brut d'EPUB (auteur + couverture lus dans le fichier) ne doit
+        // PAS allumer les badges : ceux-ci ne reflètent que l'enrichissement
+        // depuis un fournisseur (voir Book.MetadataEnriched/CoverEnriched).
+        var livre = new Book { Author = "Ursula K. Le Guin", CoverPath = "C:\\Covers\\livre.jpg" };
+        Assert.False(livre.MetadataEnriched);
+        Assert.False(livre.CoverEnriched);
+        // Les indicateurs « présents » restent indépendants.
         Assert.True(livre.HasCover);
     }
 

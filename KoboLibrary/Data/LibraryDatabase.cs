@@ -173,7 +173,35 @@ public sealed class LibraryDatabase
             }
         }
 
-        // Étapes futures : if (version < 6) { ... } avec incrémentation de user_version.
+        if (version < 6)
+        {
+            using var transaction = connection.BeginTransaction();
+            try
+            {
+                using var command = connection.CreateCommand();
+                command.Transaction = transaction;
+                // Badges d'enrichissement : vrai uniquement quand les métadonnées
+                // ont été appliquées depuis un fournisseur (Google Books / Open
+                // Library) ou que la couverture a été téléchargée depuis un
+                // fournisseur. L'import brut d'un EPUB (métadonnées et
+                // couverture lues dans le fichier) ne les active pas.
+                command.CommandText = """
+                    ALTER TABLE Books ADD COLUMN metadata_enriched INTEGER NOT NULL DEFAULT 0;
+                    ALTER TABLE Books ADD COLUMN cover_enriched INTEGER NOT NULL DEFAULT 0;
+                    """;
+                command.ExecuteNonQuery();
+
+                SetUserVersion(connection, transaction, 6);
+                transaction.Commit();
+            }
+            catch
+            {
+                transaction.Rollback();
+                throw;
+            }
+        }
+
+        // Étapes futures : if (version < 7) { ... } avec incrémentation de user_version.
     }
 
     private static int ReadUserVersion(SqliteConnection connection)

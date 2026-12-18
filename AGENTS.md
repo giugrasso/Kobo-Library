@@ -119,7 +119,8 @@ désactiver le nullable pour les faire disparaître.
   anglais à l'écran).
 - Migrations SQLite : `PRAGMA user_version` + transactions avec rollback
   dans `LibraryDatabase.Migrate` (v1 Books, v2 colonne `isbn`, v3 table
-  `Settings`, v4 colonne `content_hash`, v5 colonne `notes`). Toute nouvelle
+  `Settings`, v4 colonne `content_hash`, v5 colonne `notes`, v6 drapeaux
+  `metadata_enriched`/`cover_enriched`). Toute nouvelle
   table ou colonne passe par une migration incrémentale — ne jamais
   `ALTER`/`CREATE` hors `Migrate`, et mettre à jour les assertions de version
   dans `BookRepositoryTests`/`SettingsRepositoryTests`. Chaque bloc de
@@ -151,9 +152,16 @@ désactiver le nullable pour les faire disparaître.
   (auteur vidé = retour au placeholder `Book.PlaceholderAuthor`). Titre, ISBN,
   description et notes sont exclus de l'édition groupée.
 - Les notes personnelles (colonne `notes`, migration v5) sont lues à l'ordinal
-  15 dans `BookRepository.ReadBook` — ajouter une colonne = l'ajouter en fin
-  de SELECT et recaler les ordinaux, sinon `IndexOutOfRange` au premier
-  chargement.
+  15 et les drapeaux `metadata_enriched`/`cover_enriched` (migration v6) aux
+  ordinaux 16/17 dans `BookRepository.ReadBook` — ajouter une colonne =
+  l'ajouter en fin de SELECT et recaler les ordinaux, sinon `IndexOutOfRange`
+  au premier chargement.
+- Badges « Métadonnées/Vignette importées » : ils ne reflètent QUE
+  l'enrichissement depuis un fournisseur (`Book.MetadataEnriched` /
+  `CoverEnriched`, migration v6), jamais l'import brut d'un EPUB. Le drapeau
+  n'est posé dans `BookDetailWindow` qu'à l'« Enregistrer » suivant
+  l'application d'un résultat fournisseur (`_matchApplied`) — un « Annuler »
+  ne doit rien activer ni persister.
 
 ## Règles projet non négociables
 
@@ -193,7 +201,8 @@ calculée paresseusement au prochain import), le tome/série Google Books
 couvertures fournisseurs dans la liste des résultats (`MetadataResultRow`),
 l'import d'un dossier d'EPUB avec import automatique (`EpubImportService` +
 `EpubFolderWatcher`, dossier persisté `watch_folder`), les indices d'état sur
-les vignettes (`Book.HasIdentifiedMetadata` / `HasCover`), la sélection
+les vignettes (enrichissement fournisseur uniquement — `Book.MetadataEnriched`
+/ `CoverEnriched`, migration v6), la sélection
 multiple avec actions groupées (`BulkEditWindow`) et l'aperçu sur sélection
 simple avec notes personnelles (colonne `notes`, migration v5 — éditées dans
 l'aperçu et la fiche). 133 tests.

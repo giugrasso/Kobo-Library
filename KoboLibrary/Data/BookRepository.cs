@@ -28,10 +28,12 @@ public sealed class BookRepository
         command.CommandText = """
             INSERT INTO Books (file_path, title, author, series, volume_number, isbn, identifier,
                                language, publisher, published_date, description, cover_path,
-                               content_hash, date_added, date_modified, notes)
+                               content_hash, date_added, date_modified, notes,
+                               metadata_enriched, cover_enriched)
             VALUES ($filePath, $title, $author, $series, $volumeNumber, $isbn, $identifier,
                     $language, $publisher, $publishedDate, $description, $coverPath,
-                    $contentHash, $dateAdded, $dateModified, $notes);
+                    $contentHash, $dateAdded, $dateModified, $notes,
+                    $metadataEnriched, $coverEnriched);
             SELECT last_insert_rowid();
             """;
         command.Parameters.AddWithValue("$filePath", book.FilePath);
@@ -50,6 +52,8 @@ public sealed class BookRepository
         command.Parameters.AddWithValue("$dateAdded", now);
         command.Parameters.AddWithValue("$dateModified", now);
         command.Parameters.AddWithValue("$notes", book.Notes);
+        command.Parameters.AddWithValue("$metadataEnriched", book.MetadataEnriched ? 1 : 0);
+        command.Parameters.AddWithValue("$coverEnriched", book.CoverEnriched ? 1 : 0);
 
         book.Id = (long)command.ExecuteScalar()!;
         book.DateAdded = DateTime.Parse(now, null, System.Globalization.DateTimeStyles.RoundtripKind);
@@ -63,7 +67,8 @@ public sealed class BookRepository
         using var command = connection.CreateCommand();
         command.CommandText = """
             SELECT id, file_path, title, author, series, volume_number, isbn, identifier,
-                   language, publisher, published_date, description, cover_path, content_hash, date_added, notes
+                   language, publisher, published_date, description, cover_path, content_hash, date_added, notes,
+                   metadata_enriched, cover_enriched
             FROM Books
             ORDER BY date_added, id;
             """;
@@ -81,7 +86,8 @@ public sealed class BookRepository
         using var command = connection.CreateCommand();
         command.CommandText = """
             SELECT id, file_path, title, author, series, volume_number, isbn, identifier,
-                   language, publisher, published_date, description, cover_path, content_hash, date_added, notes
+                   language, publisher, published_date, description, cover_path, content_hash, date_added, notes,
+                   metadata_enriched, cover_enriched
             FROM Books
             WHERE file_path = $filePath;
             """;
@@ -122,7 +128,9 @@ public sealed class BookRepository
         CoverPath = reader.IsDBNull(12) ? "" : reader.GetString(12),
         ContentHash = reader.IsDBNull(13) ? null : reader.GetString(13),
         DateAdded = DateTime.Parse(reader.GetString(14), null, System.Globalization.DateTimeStyles.RoundtripKind),
-        Notes = reader.GetString(15)
+        Notes = reader.GetString(15),
+        MetadataEnriched = reader.GetInt64(16) != 0,
+        CoverEnriched = reader.GetInt64(17) != 0
     };
 
     /// <summary>
@@ -160,6 +168,7 @@ public sealed class BookRepository
             SET title = $title, author = $author, series = $series, volume_number = $volumeNumber,
                 isbn = $isbn, identifier = $identifier, language = $language, publisher = $publisher,
                 published_date = $publishedDate, description = $description, notes = $notes,
+                metadata_enriched = $metadataEnriched, cover_enriched = $coverEnriched,
                 date_modified = $dateModified
             WHERE id = $id;
             """;
@@ -175,6 +184,8 @@ public sealed class BookRepository
         command.Parameters.AddWithValue("$publishedDate", (object?)book.PublishedDate ?? DBNull.Value);
         command.Parameters.AddWithValue("$description", (object?)book.Description ?? DBNull.Value);
         command.Parameters.AddWithValue("$notes", book.Notes);
+        command.Parameters.AddWithValue("$metadataEnriched", book.MetadataEnriched ? 1 : 0);
+        command.Parameters.AddWithValue("$coverEnriched", book.CoverEnriched ? 1 : 0);
         command.Parameters.AddWithValue("$dateModified", DateTime.UtcNow.ToString("O"));
 
         return command.ExecuteNonQuery() > 0;

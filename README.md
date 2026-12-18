@@ -104,9 +104,12 @@ même niveau de confidentialité qu'une variable d'environnement Windows.
   automatiquement, sans action de l'utilisateur. Le dossier choisi est
   mémorisé et la surveillance reprend au démarrage ; « Arrêter la
   surveillance » (pied de page) la coupe et l'oublie.
-- Indices d'état sur les vignettes : « ✓ Métadonnées importées » (auteur
-  identifié) et « 🖼 Vignette importée » (couverture présente), affichés
-  seulement quand l'information est là, avec infobulle.
+- Indices d'état sur les vignettes : « ✓ Métadonnées importées » (métadonnées
+  appliquées depuis un fournisseur — Google Books / Open Library) et
+  « 🖼 Vignette importée » (couverture téléchargée depuis un fournisseur).
+  L'import brut d'un EPUB — même avec auteur et couverture lus dans le
+  fichier — n'allume aucun badge ; les badges ne s'activent qu'à
+  l'enregistrement d'un enrichissement fournisseur.
 - Sélection multiple : clic, Ctrl+clic (ajouter/retirer), Maj+clic (plage),
   Ctrl+A (tout), Échap ou clic dans le vide (désélectionner). Dès deux
   sélections, une barre d'actions groupées permet de supprimer (avec
