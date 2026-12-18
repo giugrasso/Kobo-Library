@@ -9,8 +9,9 @@ namespace KoboLibrary.Services.Metadata;
 /// API Google Books (officielle). L'accès anonyme est aujourd'hui très bridé
 /// par Google (429 « quota épuisé », souvent dès la première requête) : une
 /// clé API personnelle gratuite (Google Cloud Console → Books API) lève cette
-/// limite. Elle est optionnelle, lue dans la variable d'environnement
-/// <see cref="ApiKeyEnvironmentVariable"/> ou passée au constructeur.
+/// limite. Elle est optionnelle, saisie dans la fenêtre Paramètres (stockée
+/// dans la base SQLite) ou, en repli, dans la variable d'environnement
+/// <see cref="ApiKeyEnvironmentVariable"/>.
 /// Règle projet : seul le titre ou l'ISBN est envoyé en texte de recherche,
 /// jamais le fichier EPUB ; la clé n'est envoyée qu'à googleapis.com.
 /// </summary>
@@ -18,7 +19,8 @@ public sealed class GoogleBooksProvider : IMetadataProvider
 {
     public const string ProviderName = "Google Books";
 
-    /// <summary>Variable d'environnement optionnelle contenant la clé API Google Books.</summary>
+    /// <summary>Variable d'environnement optionnelle contenant la clé API Google Books
+    /// (repli si aucune clé n'est enregistrée dans la base).</summary>
     public const string ApiKeyEnvironmentVariable = "KOBO_LIBRARY_GOOGLE_BOOKS_API_KEY";
 
     private const string Endpoint = "https://www.googleapis.com/books/v1/volumes";
@@ -35,6 +37,21 @@ public sealed class GoogleBooksProvider : IMetadataProvider
 
     public GoogleBooksProvider(string? apiKey) =>
         _apiKey = string.IsNullOrWhiteSpace(apiKey) ? null : apiKey.Trim();
+
+    /// <summary>
+    /// Résout la clé API à utiliser : la clé enregistrée dans la base
+    /// (fenêtre Paramètres) prime sur la variable d'environnement. Fonction
+    /// pure — les deux sources sont passées en paramètres, testable sans état.
+    /// Retourne null si aucune des deux ne fournit de clé.
+    /// </summary>
+    public static string? ResolveApiKey(string? storedApiKey, string? environmentApiKey)
+    {
+        if (!string.IsNullOrWhiteSpace(storedApiKey))
+            return storedApiKey.Trim();
+        if (!string.IsNullOrWhiteSpace(environmentApiKey))
+            return environmentApiKey.Trim();
+        return null;
+    }
 
     /// <summary>Indique si une clé API est configurée (affiché dans l'interface).</summary>
     public bool HasApiKey => _apiKey is not null;
@@ -83,7 +100,7 @@ public sealed class GoogleBooksProvider : IMetadataProvider
                 ? $" Réessaie dans {retryAfterSeconds} seconde(s)."
                 : "";
             return $"Trop de requêtes (429) : quota Google Books épuisé.{retry} " +
-                   "Une clé API personnelle gratuite lève cette limite (voir README).";
+                   "Une clé API personnelle gratuite lève cette limite : « ⚙ Paramètres » dans l'application.";
         }
 
         if (statusCode == HttpStatusCode.Forbidden)

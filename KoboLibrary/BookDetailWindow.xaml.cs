@@ -15,14 +15,20 @@ public partial class BookDetailWindow : Window
 {
     private readonly Book _book;
     private readonly BookRepository _repository;
-    private readonly MetadataSearchService _metadataSearch =
-        new([new GoogleBooksProvider(), new OpenLibraryProvider()]);
+    private readonly MetadataSearchService _metadataSearch;
 
-    public BookDetailWindow(Book book, BookRepository repository)
+    public BookDetailWindow(Book book, BookRepository repository, SettingsRepository settings)
     {
         InitializeComponent();
         _book = book;
         _repository = repository;
+
+        // Clé Google Books : la base (fenêtre Paramètres) prime sur la variable
+        // d'environnement ; sans clé, le fournisseur répond 429 (quota anonyme).
+        var apiKey = GoogleBooksProvider.ResolveApiKey(
+            settings.Get(SettingsRepository.GoogleBooksApiKey),
+            Environment.GetEnvironmentVariable(GoogleBooksProvider.ApiKeyEnvironmentVariable));
+        _metadataSearch = new MetadataSearchService([new GoogleBooksProvider(apiKey), new OpenLibraryProvider()]);
 
         Title = $"Fiche ouvrage — {book.Title}";
         HeaderTitle.Text = "Fiche ouvrage";

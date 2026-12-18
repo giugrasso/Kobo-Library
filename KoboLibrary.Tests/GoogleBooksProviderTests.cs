@@ -125,6 +125,7 @@ public class GoogleBooksProviderTests
         Assert.Contains("quota", message, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("90", message);
         Assert.Contains("clé API", message);
+        Assert.Contains("Paramètres", message);
     }
 
     [Fact]
@@ -135,6 +136,32 @@ public class GoogleBooksProviderTests
         Assert.Contains("429", message);
         Assert.Contains("clé API", message);
         Assert.DoesNotContain("seconde", message);
+    }
+
+    // ---- Résolution de la clé (base SQLite puis variable d'environnement) ----
+
+    [Fact]
+    public void ResolveApiKey_CleEnBasePrimeSurEnvironnement()
+    {
+        Assert.Equal("cle-base", GoogleBooksProvider.ResolveApiKey("cle-base", "cle-env"));
+    }
+
+    [Fact]
+    public void ResolveApiKey_CleEnBaseVideRetombeSurEnvironnement()
+    {
+        Assert.Equal("cle-env", GoogleBooksProvider.ResolveApiKey("   ", "cle-env"));
+    }
+
+    [Fact]
+    public void ResolveApiKey_EstEchoappeeEtTrimmee()
+    {
+        Assert.Equal("cle-base", GoogleBooksProvider.ResolveApiKey("  cle-base  ", null));
+    }
+
+    [Fact]
+    public void ResolveApiKey_AucuneSourceRetourneNull()
+    {
+        Assert.Null(GoogleBooksProvider.ResolveApiKey(null, " "));
     }
 
     [Fact]

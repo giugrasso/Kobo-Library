@@ -29,10 +29,13 @@ non testée sur une vraie Clara BW ne doit pas être présentée comme disponibl
   réseau, `MetadataSearchService` qui fusionne les résultats et isole les
   erreurs par fournisseur ; `MetadataSearchWindow` renvoie un
   `MetadataMatch` à `BookDetailWindow` qui remplit ses champs. Google
-  Books accepte une clé API optionnelle — variable d'environnement
-  `KOBO_LIBRARY_GOOGLE_BOOKS_API_KEY`, procédure dans le README),
-  `Data/LibraryDatabase.cs` + `Data/BookRepository.cs` (SQLite via
-  `Microsoft.Data.Sqlite`), `BookDetailWindow` (fiche ouvrage) et
+  Books accepte une clé API optionnelle — saisie dans `SettingsWindow`
+  (« ⚙ Paramètres »), stockée en base (table `Settings`) avec repli sur la
+  variable d'environnement `KOBO_LIBRARY_GOOGLE_BOOKS_API_KEY` ; la clé de
+  la base prime),
+  `Data/LibraryDatabase.cs` + `Data/BookRepository.cs` +
+  `Data/SettingsRepository.cs` (SQLite via `Microsoft.Data.Sqlite`),
+  `BookDetailWindow` (fiche ouvrage), `SettingsWindow` (paramètres) et
   `Converters/CoverPathToImageConverter.cs`. Ne pas inventer de couches
   absentes.
 - Racine de bibliothèque codée en dur dans `LibraryService.LibraryRoot`
@@ -91,11 +94,21 @@ désactiver le nullable pour les faire disparaître.
   Utiliser `Assert.ThrowsAny<JsonException>` pour les erreurs de parsing.
 - Google Books bridde l'accès **anonyme** (429 « quota épuisé », souvent
   dès la première requête ; le quota anonyme vaut parfois 0). Ne pas
-  réessayer en boucle ni scraper : la clé API personnelle gratuite
-  (`KOBO_LIBRARY_GOOGLE_BOOKS_API_KEY`) est la voie officielle. Les codes
-  HTTP sont traduits en français par `GoogleBooksProvider.DescribeHttpError`
+  réessayer en boucle ni scraper : la clé API personnelle gratuite est la
+  voie officielle, saisie dans `SettingsWindow` (stockée en base, table
+  `Settings`, migration v3) avec repli sur la variable d'environnement
+  `KOBO_LIBRARY_GOOGLE_BOOKS_API_KEY` — résolution par
+  `GoogleBooksProvider.ResolveApiKey` (pur, testé ; la base prime). La clé
+  est en clair dans `library.db` : même modèle de menace qu'une variable
+  d'environnement, ne pas promettre de chiffrement. Les codes HTTP sont
+  traduits en français par `GoogleBooksProvider.DescribeHttpError`
   (pur, testé) — ne pas revenir à `EnsureSuccessStatusCode` (message brut
   anglais à l'écran).
+- Migrations SQLite : `PRAGMA user_version` + transactions avec rollback
+  dans `LibraryDatabase.Migrate` (v1 Books, v2 colonne `isbn`, v3 table
+  `Settings`). Toute nouvelle table passe par une migration incrémentale —
+  ne jamais `ALTER`/`CREATE` hors `Migrate`, et mettre à jour les assertions
+  de version dans `BookRepositoryTests`/`SettingsRepositoryTests`.
 
 ## Règles projet non négociables
 
@@ -118,6 +131,7 @@ désactiver le nullable pour les faire disparaître.
 ouvrage + édition des métadonnées, schéma SQLite v2 avec colonne `isbn`),
 4 (vue regroupée par auteur/série, `BookQuery` + `BookGroup`) et 5
 (fournisseurs de métadonnées Google Books + Open Library, couche
-`Services/Metadata`, 72 tests) terminées. Voir « Prochaines étapes » du
-`README.md` : téléchargement de la couverture fournisseur → Kobo. Ne pas
-traiter ces étapes comme déjà faites.
+`Services/Metadata`, 84 tests) terminées, plus les paramètres en base
+(table `Settings`, migration v3, fenêtre `SettingsWindow`). Voir
+« Prochaines étapes » du `README.md` : téléchargement de la couverture
+fournisseur → Kobo. Ne pas traiter ces étapes comme déjà faites.

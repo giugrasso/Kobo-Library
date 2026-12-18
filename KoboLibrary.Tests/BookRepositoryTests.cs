@@ -214,7 +214,7 @@ public class BookRepositoryTests : IDisposable
         using (var command = connection.CreateCommand())
         {
             command.CommandText = "PRAGMA user_version;";
-            Assert.Equal(2L, (long)command.ExecuteScalar()!);
+            Assert.Equal(3L, (long)command.ExecuteScalar()!);
 
             command.CommandText = "PRAGMA table_info(Books);";
             var colonnes = new List<string>();
@@ -237,7 +237,7 @@ public class BookRepositoryTests : IDisposable
         {
             using var command = connection.CreateCommand();
             command.CommandText = "PRAGMA user_version;";
-            Assert.Equal(2L, (long)command.ExecuteScalar()!);
+            Assert.Equal(3L, (long)command.ExecuteScalar()!);
         }
 
         Assert.True(File.Exists(DatabasePath));

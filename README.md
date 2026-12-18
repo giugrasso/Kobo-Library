@@ -30,14 +30,17 @@ Google, crée une clé API personnelle gratuite :
 2. Active l'API « **Books API** » (bibliothèque d'API → Books API → Activer).
 3. « APIs & Services » → « Credentials » → « Create credentials » →
    « API key », puis copie la clé.
-4. Déclare-la dans une variable d'environnement **utilisateur** Windows :
-   ```powershell
-   [Environment]::SetEnvironmentVariable("KOBO_LIBRARY_GOOGLE_BOOKS_API_KEY", "TA-CLE", "User")
-   ```
-5. Redémarre KoboLibrary.
+4. Dans KoboLibrary : « **⚙ Paramètres** » (barre latérale) → colle la clé
+   dans « Clé API Google Books » → « Enregistrer ». La clé est stockée dans
+   la base SQLite de la bibliothèque (`library.db`, table `Settings`).
 
-La clé n'est envoyée qu'à `googleapis.com` (jamais dans la base ni les
-fichiers de la bibliothèque) et ne sort pas de l'application.
+Alternative : la variable d'environnement utilisateur
+`KOBO_LIBRARY_GOOGLE_BOOKS_API_KEY` est aussi lue ; si une clé est
+enregistrée dans l'application, elle prime sur la variable.
+
+La clé n'est envoyée qu'à `googleapis.com` (jamais avec tes fichiers EPUB)
+et reste sur ta machine — elle est stockée en clair dans `library.db`, au
+même niveau de confidentialité qu'une variable d'environnement Windows.
 
 ## Fonctionnalités présentes
 - Première fenêtre avec barre latérale, recherche et tri.
@@ -66,16 +69,19 @@ fichiers de la bibliothèque) et ne sort pas de l'application.
   (numéro de tome, puis titre).
 - Recherche de métadonnées en ligne depuis la fiche ouvrage
   (« Rechercher des métadonnées… ») : Google Books et Open Library, API
-  officielles. Google Books accepte une clé API personnelle optionnelle
-  (voir « Clé API Google Books » plus haut) ; sans elle, son quota anonyme
-  peut être épuisé (429) et Open Library prend le relais. La requête
-  initiale est l'ISBN du livre s'il est connu, sinon « titre auteur ».
-  Une requête de 10 ou 13 chiffres est cherchée par ISBN. Les résultats
-  sélectionnés remplissent les champs de la fiche (l'utilisateur valide
-  ensuite avec « Enregistrer ») ; les champs non fournis par le
-  fournisseur ne sont jamais effacés. Un fournisseur en panne (réseau,
-  quota, délai) ne bloque pas les résultats des autres. Seuls
-  titre/auteur/ISBN sont envoyés — jamais le fichier EPUB.
+  officielles. Google Books accepte une clé API personnelle optionnelle,
+  saisie dans « ⚙ Paramètres » et stockée dans la base (voir « Clé API
+  Google Books » plus haut) ; sans elle, son quota anonyme peut être épuisé
+  (429) et Open Library prend le relais. La requête initiale est l'ISBN du
+  livre s'il est connu, sinon « titre auteur ». Une requête de 10 ou 13
+  chiffres est cherchée par ISBN. Les résultats sélectionnés remplissent les
+  champs de la fiche (l'utilisateur valide ensuite avec « Enregistrer ») ;
+  les champs non fournis par le fournisseur ne sont jamais effacés. Un
+  fournisseur en panne (réseau, quota, délai) ne bloque pas les résultats
+  des autres. Seuls titre/auteur/ISBN sont envoyés — jamais le fichier EPUB.
+- Paramètres de l'application (« ⚙ Paramètres » dans la sidebar) : clé API
+  Google Books, enregistrée dans la base SQLite (`library.db`, table
+  `Settings`) ; « Effacer » retire la clé.
 
 ## Limites de ce prototype
 - Les auteurs et séries ne sont pas encore normalisés (texte brut en base),

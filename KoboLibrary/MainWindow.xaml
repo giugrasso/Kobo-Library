@@ -96,6 +96,12 @@
                             Background="Transparent" Margin="0,0,0,5" Click="AuthorsNavButton_Click"/>
                     <Button x:Name="SeriesNavButton" Content="▥   Séries" HorizontalContentAlignment="Left"
                             Background="Transparent" Margin="0,0,0,5" Click="SeriesNavButton_Click"/>
+
+                    <TextBlock Text="PARAMÈTRES" Foreground="{StaticResource MutedBrush}" FontSize="10"
+                               FontWeight="Bold" Margin="12,14,0,10"/>
+                    <Button Content="⚙   Paramètres…" HorizontalContentAlignment="Left"
+                            Background="Transparent" Margin="0,0,0,5" Click="SettingsButton_Click"
+                            ToolTip="Clé API Google Books et autres préférences"/>
                 </StackPanel>
 
                 <Border DockPanel.Dock="Bottom" Background="#1B2029" CornerRadius="8" Margin="14" Padding="12">

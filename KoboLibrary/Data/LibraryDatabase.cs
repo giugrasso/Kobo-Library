@@ -100,7 +100,34 @@ public sealed class LibraryDatabase
             }
         }
 
-        // Étapes futures : if (version < 3) { ... } avec incrémentation de user_version.
+        if (version < 3)
+        {
+            using var transaction = connection.BeginTransaction();
+            try
+            {
+                using (var command = connection.CreateCommand())
+                {
+                    command.Transaction = transaction;
+                    command.CommandText = """
+                        CREATE TABLE IF NOT EXISTS Settings (
+                            key TEXT PRIMARY KEY,
+                            value TEXT NOT NULL
+                        );
+                        """;
+                    command.ExecuteNonQuery();
+                }
+
+                SetUserVersion(connection, transaction, 3);
+                transaction.Commit();
+            }
+            catch
+            {
+                transaction.Rollback();
+                throw;
+            }
+        }
+
+        // Étapes futures : if (version < 4) { ... } avec incrémentation de user_version.
     }
 
     private static int ReadUserVersion(SqliteConnection connection)

@@ -159,9 +159,16 @@ public partial class MainWindow : Window
 
     private void OpenBookDetail(Book book)
     {
-        var window = new BookDetailWindow(book, _library.Books) { Owner = this };
+        var window = new BookDetailWindow(book, _library.Books, _library.Settings) { Owner = this };
         if (window.ShowDialog() == true)
             RefreshView();
+    }
+
+    /// <summary>Ouvre la fenêtre Paramètres (clé API Google Books…).</summary>
+    private void SettingsButton_Click(object sender, RoutedEventArgs e)
+    {
+        var window = new SettingsWindow(_library.Settings) { Owner = this };
+        window.ShowDialog();
     }
 
     /// <summary>Suppression d'un livre : confirmation explicite, seul l'enregistrement

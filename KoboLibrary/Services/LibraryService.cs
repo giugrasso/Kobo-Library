@@ -15,6 +15,9 @@ public sealed class LibraryService
     /// <summary>Dépôt des ouvrages persistés.</summary>
     public BookRepository Books { get; }
 
+    /// <summary>Paramètres clé/valeur de l'application (clé API Google Books…).</summary>
+    public SettingsRepository Settings { get; }
+
     /// <param name="libraryRoot">
     /// Racine de la bibliothèque. Par défaut <c>Documents\KoboLibrary</c>.
     /// Paramétrable pour les tests.
@@ -25,7 +28,9 @@ public sealed class LibraryService
             ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "KoboLibrary");
         Directory.CreateDirectory(LibraryRoot);
         Directory.CreateDirectory(CoversRoot);
-        Books = new BookRepository(new LibraryDatabase(DatabasePath));
+        var database = new LibraryDatabase(DatabasePath);
+        Books = new BookRepository(database);
+        Settings = new SettingsRepository(database);
     }
 
     public string ImportEpub(string sourcePath)
