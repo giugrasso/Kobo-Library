@@ -15,6 +15,10 @@ non testée sur une vraie Clara BW ne doit pas être présentée comme disponibl
 - Projet de tests `KoboLibrary.Tests` (xunit) : couvre `EpubService` et
   `LibraryService` avec des EPUB fabriqués en mémoire (`EpubBuilder`), aucune
   fixture binaire. Pas de CI, pas de `opencode.json`.
+- Dossier `Samples/` à la racine : EPUB réels pour tests manuels, **ignoré par
+  Git** (seul son README est suivi). `SamplesEpubTests` les lit automatiquement
+  s'il en contient (`dotnet test --logger "console;verbosity=detailed"` pour
+  voir les métadonnées extraites) ; sans EPUB, le test passe silencieusement.
 - Le code applicatif reste minimal : `App.xaml` → `MainWindow` en code-behind
   (pas encore de MVVM, même si c'est la cible), `Models/`,
   `Services/LibraryService.cs`, `Services/Epub/EpubService.cs`.

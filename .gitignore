@@ -55,3 +55,7 @@ CodeCoverage/
 *.VisualState.xml
 TestResult.xml
 nunit-*.xml
+
+# EPUB samples for local testing (kept out of Git; README.md is the only tracked file)
+Samples/*
+!Samples/README.md
