@@ -6,24 +6,29 @@ non testée sur une vraie Clara BW ne doit pas être présentée comme disponibl
 
 ## État réel du dépôt (vérifié)
 
-- Solution mono-projet : `KoboLibrary/KoboLibrary.csproj`, `net8.0-windows`,
-  `WinExe`, `UseWPF`, nullable activé. Ne pas migrer vers WinUI/MAUI/Avalonia
-  ou une app web sans demande explicite.
+- Solution mono-projet applicatif : `KoboLibrary/KoboLibrary.csproj`,
+  `net8.0-windows`, `WinExe`, `UseWPF`, nullable activé. Ne pas migrer vers
+  WinUI/MAUI/Avalonia ou une app web sans demande explicite.
 - Seul le SDK .NET 10 est installé sur ce poste ; il compile la cible
-  `net8.0-windows` sans problème (build vérifié, 0 erreur/avertissement).
-  Le « .NET 8 SDK » du README est désuet.
-- Aucun projet de test, aucune CI, aucune dépendance NuGet, pas de
-  `opencode.json`. Ne jamais prétendre avoir exécuté des tests.
-- Le code existant est minimal : `App.xaml` → `MainWindow` en code-behind
-  (pas encore de MVVM, même si c'est la cible), `Models/Book.cs`,
-  `Services/LibraryService.cs`. Ne pas inventer de couches absentes.
+  `net8.0-windows` sans problème (build vérifié, 0 erreur/avertissement) et
+  le runtime Desktop 8 est présent pour exécuter les tests.
+- Projet de tests `KoboLibrary.Tests` (xunit) : couvre `EpubService` et
+  `LibraryService` avec des EPUB fabriqués en mémoire (`EpubBuilder`), aucune
+  fixture binaire. Pas de CI, pas de `opencode.json`.
+- Le code applicatif reste minimal : `App.xaml` → `MainWindow` en code-behind
+  (pas encore de MVVM, même si c'est la cible), `Models/`,
+  `Services/LibraryService.cs`, `Services/Epub/EpubService.cs`.
+  Ne pas inventer de couches absentes.
 - Racine de bibliothèque codée en dur dans `LibraryService.LibraryRoot`
-  (`Documents\KoboLibrary`), créée au constructeur du service.
+  (`Documents\KoboLibrary`), créée au constructeur du service ; le
+  constructeur accepte une racine optionnelle (utilisée par les tests).
 
 ## Commandes
 
 ```powershell
 dotnet build                                              # vérification compilation
+dotnet test                                               # suite KoboLibrary.Tests (xunit)
+dotnet test --filter "FullyQualifiedName~EpubServiceTests"  # une classe de tests ciblée
 dotnet run --project .\KoboLibrary\KoboLibrary.csproj     # lance la GUI (non vérifiable en session headless)
 ```
 
@@ -38,6 +43,10 @@ désactiver le nullable pour les faire disparaître.
   XAML casse silencieusement le tri.
 - L'import n'écrase jamais un fichier existant : renommage automatique en
   ` (2)`, ` (3)`… dans `LibraryService.ImportEpub`. Conserver ce comportement.
+- Les href du manifeste OPF sont relatifs à l'emplacement du fichier OPF lui-même
+  (tel que déclaré dans `container.xml`) : l'élément `<package>` n'a pas
+  d'attribut `path`. La recherche d'entrée dans le ZIP ignore la casse
+  (`EpubService.FindEntry`) car les archives varient.
 - Les messages utilisateur sont en français et passent par `MessageBox` ;
   les erreurs d'import nomment le fichier fautif.
 
@@ -58,6 +67,6 @@ désactiver le nullable pour les faire disparaître.
 
 ## Roadmap
 
-Voir « Prochaines étapes » du `README.md` (métadonnées OPF/couverture → SQLite
-→ fiche ouvrage → Auteur/Série/Tome → fournisseurs → Kobo → tests). Ne pas
-traiter ces étapes comme déjà faites.
+Étape 1 (métadonnées OPF + couvertures) terminée et testée. Voir « Prochaines
+étapes » du `README.md` : SQLite → fiche ouvrage → Auteur/Série/Tome →
+fournisseurs → Kobo. Ne pas traiter ces étapes comme déjà faites.

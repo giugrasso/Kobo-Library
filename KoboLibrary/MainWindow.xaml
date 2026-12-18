@@ -72,7 +72,7 @@
                     <TextBlock Text="Retrouvez et organisez tous vos ouvrages." Foreground="{StaticResource MutedBrush}"
                                Margin="0,5,0,0" FontSize="13"/>
                 </StackPanel>
-                <Button Grid.Column="1" Content="＋  Importer des EPUB" Background="#1A9FFF"
+                <Button x:Name="ImportButton" Grid.Column="1" Content="＋  Importer des EPUB" Background="#1A9FFF"
                         Foreground="White" FontWeight="SemiBold" Padding="18,12" Click="ImportButton_Click"/>
             </Grid>
 
@@ -114,6 +114,17 @@
                                             <TextBlock Text="{Binding Initials}" FontSize="34" FontWeight="Light"
                                                        Foreground="#8FA9BF" HorizontalAlignment="Center"
                                                        VerticalAlignment="Center"/>
+                                            <Image Source="{Binding CoverPath}" Stretch="Uniform">
+                                                <Image.Style>
+                                                    <Style TargetType="Image">
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding HasCover}" Value="False">
+                                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Image.Style>
+                                            </Image>
                                             <TextBlock Text="EPUB" FontSize="9" Foreground="#AAB8C6"
                                                        HorizontalAlignment="Right" VerticalAlignment="Bottom"
                                                        Margin="0,0,8,7"/>
@@ -124,7 +135,7 @@
                                                ToolTip="{Binding Title}"/>
                                     <TextBlock Text="{Binding Author}" Foreground="{StaticResource MutedBrush}"
                                                FontSize="11" Margin="2,4,2,0" TextTrimming="CharacterEllipsis"/>
-                                    <TextBlock Text="{Binding Series}" Foreground="#66C0F4" FontSize="10"
+                                    <TextBlock Text="{Binding SeriesLabel}" Foreground="#66C0F4" FontSize="10"
                                                Margin="2,5,2,0" TextTrimming="CharacterEllipsis"/>
                                 </StackPanel>
                             </Border>

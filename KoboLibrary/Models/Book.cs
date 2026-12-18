@@ -5,8 +5,17 @@ public sealed class Book
     public string Title { get; set; } = "Titre inconnu";
     public string Author { get; set; } = "Auteur inconnu";
     public string Series { get; set; } = "";
+    public string VolumeNumber { get; set; } = "";
     public string FilePath { get; set; } = "";
     public string CoverPath { get; set; } = "";
     public string Initials => string.Join("", Author.Split(' ', StringSplitOptions.RemoveEmptyEntries)
         .Take(2).Select(p => char.ToUpperInvariant(p[0])));
+
+    public bool HasCover => !string.IsNullOrEmpty(CoverPath);
+
+    /// <summary>Série avec numéro de tome s'il est connu (ex. « Foundation #2 »).</summary>
+    public string SeriesLabel =>
+        string.IsNullOrEmpty(Series)
+            ? ""
+            : string.IsNullOrEmpty(VolumeNumber) ? Series : $"{Series} #{VolumeNumber}";
 }

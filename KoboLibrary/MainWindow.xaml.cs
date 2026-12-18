@@ -5,12 +5,14 @@ using System.Windows.Controls;
 using Microsoft.Win32;
 using KoboLibrary.Models;
 using KoboLibrary.Services;
+using KoboLibrary.Services.Epub;
 
 namespace KoboLibrary;
 
 public partial class MainWindow : Window
 {
     private readonly LibraryService _library = new();
+    private readonly EpubService _epub = new();
     private readonly ObservableCollection<Book> _books = new();
 
     public MainWindow()
@@ -21,7 +23,7 @@ public partial class MainWindow : Window
         RefreshView();
     }
 
-    private void ImportButton_Click(object sender, RoutedEventArgs e)
+    private async void ImportButton_Click(object sender, RoutedEventArgs e)
     {
         var dialog = new OpenFileDialog
         {
@@ -33,32 +35,79 @@ public partial class MainWindow : Window
         if (dialog.ShowDialog() != true)
             return;
 
-        var imported = 0;
-        foreach (var file in dialog.FileNames)
+        ImportButton.IsEnabled = false;
+        var buttonContent = ImportButton.Content;
+        ImportButton.Content = "Import en cours…";
+
+        ImportResult result;
+        try
+        {
+            // Copie des fichiers, lecture EPUB et écriture des couvertures : hors thread UI.
+            result = await Task.Run(() => ImportFiles(dialog.FileNames));
+        }
+        finally
+        {
+            ImportButton.IsEnabled = true;
+            ImportButton.Content = buttonContent;
+        }
+
+        foreach (var book in result.Books)
+            _books.Add(book);
+
+        RefreshView();
+
+        if (result.Failures.Count == 0)
+        {
+            MessageBox.Show(
+                $"{result.Books.Count} fichier(s) EPUB importé(s) dans votre bibliothèque.",
+                "Importation terminée", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        else
+        {
+            var details = string.Join("\n", result.Failures.Select(f => $"• {f}"));
+            MessageBox.Show(
+                $"{result.Books.Count} livre(s) importé(s).\n\nÉchec(s) :\n{details}",
+                "Importation avec avertissements", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private ImportResult ImportFiles(string[] sourcePaths)
+    {
+        var books = new List<Book>();
+        var failures = new List<string>();
+
+        foreach (var file in sourcePaths)
         {
             try
             {
                 var destination = _library.ImportEpub(file);
-                _books.Add(new Book
+                var metadata = _epub.ReadMetadata(destination);
+                var coverPath = _library.SaveCover(destination, metadata.CoverImage, metadata.CoverMimeType);
+
+                books.Add(new Book
                 {
-                    Title = Path.GetFileNameWithoutExtension(destination),
-                    Author = "Métadonnées à identifier",
-                    FilePath = destination
+                    Title = string.IsNullOrWhiteSpace(metadata.Title)
+                        ? Path.GetFileNameWithoutExtension(destination)
+                        : metadata.Title!,
+                    Author = metadata.Authors.Count > 0
+                        ? string.Join(", ", metadata.Authors)
+                        : "Métadonnées à identifier",
+                    Series = metadata.Series ?? "",
+                    VolumeNumber = metadata.VolumeNumber ?? "",
+                    FilePath = destination,
+                    CoverPath = coverPath ?? ""
                 });
-                imported++;
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Impossible d'importer {Path.GetFileName(file)} :\n{ex.Message}",
-                    "Erreur d'importation", MessageBoxButton.OK, MessageBoxImage.Error);
+                failures.Add($"{Path.GetFileName(file)} : {ex.Message}");
             }
         }
 
-        RefreshView();
-        if (imported > 0)
-            MessageBox.Show($"{imported} fichier(s) EPUB copié(s) dans votre bibliothèque.\n\nLa lecture des métadonnées sera ajoutée à la prochaine étape.",
-                "Importation terminée", MessageBoxButton.OK, MessageBoxImage.Information);
+        return new ImportResult(books, failures);
     }
+
+    private sealed record ImportResult(List<Book> Books, List<string> Failures);
 
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e) => RefreshView();
     private void SortCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
