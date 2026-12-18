@@ -11,9 +11,11 @@ namespace KoboLibrary;
 /// Recherche de métadonnées chez les fournisseurs officiels (Google Books,
 /// Open Library). Le résultat sélectionné est renvoyé à la fiche ouvrage,
 /// qui remplit ses champs — l'utilisateur valide ensuite avec « Enregistrer ».
-/// La couverture annoncée par le fournisseur peut être téléchargée dans la
-/// bibliothèque (« 🖼 Couverture ») ; elle n'est appliquée à l'ouvrage que si
-/// le même résultat est ensuite validé par « Appliquer ».
+/// Chaque résultat affiche un aperçu de la couverture annoncée par le
+/// fournisseur (chargée en arrière-plan ; voir MetadataResultRow). La
+/// couverture peut être téléchargée dans la bibliothèque (« 🖼 Couverture ») ;
+/// elle n'est appliquée à l'ouvrage que si le même résultat est ensuite
+/// validé par « Appliquer ».
 /// Règle projet : seul le titre/ISBN est envoyé, jamais le fichier EPUB.
 /// </summary>
 public partial class MetadataSearchWindow : Window
@@ -60,7 +62,13 @@ public partial class MetadataSearchWindow : Window
         try
         {
             var result = await _searchService.SearchAsync(query);
-            ResultsList.ItemsSource = result.Matches;
+
+            // Chaque résultat devient une ligne avec sa vignette : l'aperçu de
+            // la couverture annoncée se charge en arrière-plan (MetadataResultRow).
+            var rows = new List<MetadataResultRow>(result.Matches.Count);
+            foreach (var match in result.Matches)
+                rows.Add(new MetadataResultRow(match));
+            ResultsList.ItemsSource = rows;
 
             // Bilan ligne par ligne : ce que chaque fournisseur a réellement
             // renvoyé (résultats ou erreur), pas seulement un compte global.
@@ -84,21 +92,21 @@ public partial class MetadataSearchWindow : Window
 
     private void ResultsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        var match = ResultsList.SelectedItem as MetadataMatch;
+        var match = (ResultsList.SelectedItem as MetadataResultRow)?.Match;
         ApplyButton.IsEnabled = match is not null;
         DownloadCoverButton.IsEnabled = match?.CoverImageUrl is not null;
     }
 
     private void ResultsList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
-        if (ResultsList.SelectedItem is MetadataMatch match)
-            ApplySelection(match);
+        if (ResultsList.SelectedItem is MetadataResultRow row)
+            ApplySelection(row.Match);
     }
 
     private void ApplyButton_Click(object sender, RoutedEventArgs e)
     {
-        if (ResultsList.SelectedItem is MetadataMatch match)
-            ApplySelection(match);
+        if (ResultsList.SelectedItem is MetadataResultRow row)
+            ApplySelection(row.Match);
     }
 
     /// <summary>
@@ -109,8 +117,9 @@ public partial class MetadataSearchWindow : Window
     /// </summary>
     private async void DownloadCoverButton_Click(object sender, RoutedEventArgs e)
     {
-        if (ResultsList.SelectedItem is not MetadataMatch match || match.CoverImageUrl is null)
+        if (ResultsList.SelectedItem is not MetadataResultRow row || row.Match.CoverImageUrl is null)
             return;
+        var match = row.Match;
 
         DownloadCoverButton.IsEnabled = false;
         DownloadCoverButton.Content = "Téléchargement…";
@@ -131,7 +140,7 @@ public partial class MetadataSearchWindow : Window
         finally
         {
             DownloadCoverButton.Content = "🖼  Couverture";
-            DownloadCoverButton.IsEnabled = (ResultsList.SelectedItem as MetadataMatch)?.CoverImageUrl is not null;
+            DownloadCoverButton.IsEnabled = (ResultsList.SelectedItem as MetadataResultRow)?.Match.CoverImageUrl is not null;
         }
     }
 

@@ -85,6 +85,14 @@ désactiver le nullable pour les faire disparaître.
   `BitmapImage` figé + cache statique) et jamais par URI : les vrais noms de
   fichiers contiennent accents, apostrophes et crochets qui cassent la
   conversion URI.
+- Aperçu des couvertures distantes (recherche de métadonnées) : ne pas
+  confier l'`UriSource` à WPF — un échec de téléchargement différé remonte
+  comme exception non gérée du dispatcher et `BitmapImage` n'expose aucun
+  événement public pour le neutraliser (`InitFailed` n'existe pas, CS1061
+  vérifié par le compilateur). `MetadataResultRow` télécharge lui-même les
+  octets (HttpClient statique, http/https seulement) puis décode depuis un
+  flux (`CacheOption.OnLoad` + `Freeze`) ; toute erreur laisse la vignette
+  vide (glyphe « 🖼 » de repli).
 - L'ISBN n'est extrait de l'OPF que depuis un `dc:identifier` dont l'attribut
   `scheme` (EPUB 3) ou `opf:scheme` (EPUB 2) mentionne ISBN. Pas de
   reconnaissance par motif dans le texte — sinon un faux ISBN serait persisté.
@@ -152,6 +160,10 @@ SHA-256 en base, colonne `content_hash`, migration v4 ;
 lève `DuplicateBookException` ; les livres pré-v4 ont leur empreinte
 calculée paresseusement au prochain import) et le tome/série Google Books
 (`seriesInfo` → `MetadataMatch.VolumeNumber`/`SeriesId`, nom de série via
-`GetSeriesTitleAsync` au moment d'« Appliquer », best effort). 110 tests.
+`GetSeriesTitleAsync` au moment d'« Appliquer », best effort) et
+l'aperçu des couvertures fournisseurs dans la liste des résultats
+(`MetadataResultRow` : chaque résultat devient une ligne qui télécharge en
+arrière-plan la couverture annoncée — http/https seulement, toute erreur
+avalée, glyphe « 🖼 » en repli). 120 tests.
 Voir « Prochaines étapes » du `README.md` : synchronisation Kobo. Ne pas
 traiter cette étape comme déjà faite.

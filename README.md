@@ -83,7 +83,9 @@ même niveau de confidentialité qu'une variable d'environnement Windows.
   les champs non fournis par le fournisseur ne sont jamais effacés. Un
   fournisseur en panne (réseau, quota, délai) ne bloque pas les résultats
   des autres. Seuls titre/auteur/ISBN sont envoyés — jamais le fichier EPUB.
-  Quand Google annonce une série (« seriesInfo », rare), le tome est
+  Chaque résultat affiche un aperçu de la couverture annoncée par le
+  fournisseur (téléchargée en arrière-plan ; en cas d'échec, un glyphe de
+  repli s'affiche). Quand Google annonce une série (« seriesInfo », rare), le tome est
   renseigné et le nom de la série récupéré dans un second appel API —
   seulement si la fiche n'a pas déjà de série.
 - Téléchargement de la couverture du fournisseur (« 🖼 Couverture » dans la

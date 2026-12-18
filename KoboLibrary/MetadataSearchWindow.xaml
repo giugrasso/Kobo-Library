@@ -50,13 +50,32 @@
                 </ListBox.ItemContainerStyle>
                 <ListBox.ItemTemplate>
                     <DataTemplate>
-                        <StackPanel>
-                            <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="13" TextWrapping="Wrap"/>
-                            <TextBlock Text="{Binding AuthorsLabel}" Foreground="{StaticResource MutedBrush}"
-                                       FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap"/>
-                            <TextBlock Text="{Binding DetailsLabel}" Foreground="#66C0F4"
-                                       FontSize="10" Margin="0,3,0,0"/>
-                        </StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+
+                            <!-- Aperçu de la couverture fournisseur : chargée en
+                                 arrière-plan, le glyphe sert de repli si le livre
+                                 n'annonce pas de couverture ou si l'image échoue. -->
+                            <Grid Width="54" Height="78" Margin="0,1,12,0" Background="#202630"
+                                  ClipToBounds="True"
+                                  ToolTip="Aperçu de la couverture annoncée par le fournisseur">
+                                <TextBlock Text="🖼" FontSize="16" Opacity="0.45"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                <Image Source="{Binding Cover}"
+                                       Stretch="Uniform" StretchDirection="DownOnly"/>
+                            </Grid>
+
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding Match.Title}" FontWeight="SemiBold" FontSize="13" TextWrapping="Wrap"/>
+                                <TextBlock Text="{Binding Match.AuthorsLabel}" Foreground="{StaticResource MutedBrush}"
+                                           FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap"/>
+                                <TextBlock Text="{Binding Match.DetailsLabel}" Foreground="#66C0F4"
+                                           FontSize="10" Margin="0,3,0,0"/>
+                            </StackPanel>
+                        </Grid>
                     </DataTemplate>
                 </ListBox.ItemTemplate>
             </ListBox>
