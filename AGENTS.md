@@ -165,8 +165,10 @@ l'aperçu des couvertures fournisseurs dans la liste des résultats
 (`MetadataResultRow` : chaque résultat devient une ligne qui télécharge en
 arrière-plan la couverture annoncée — http/https seulement, toute erreur
 avalée, glyphe « 🖼 » en repli). 120 tests.
-Voir « Prochaines étapes » du `README.md` : synchronisation Kobo, import
-d'un dossier d'EPUB avec import automatique des nouveaux EPUB qui y
-apparaissent (doublons ignorés), et deux indices d'état sur les vignettes
-(« Métadonnées importées » / « Vignette importée »). Ne pas traiter ces
-étapes comme déjà faites.
+Voir « Prochaines étapes » du `README.md`, dans cet ordre : import d'un
+dossier d'EPUB avec import automatique des nouveaux EPUB qui y apparaissent
+(doublons ignorés), deux indices d'état sur les vignettes (« Métadonnées
+importées » / « Vignette importée »), sélection multiple pour supprimer ou
+éditer en commun des champs cohérents (auteur, série…), aperçu sur
+sélection simple (couverture en plus grand, résumé, notes…), et en dernier
+la synchronisation Kobo. Ne pas traiter ces étapes comme déjà faites.

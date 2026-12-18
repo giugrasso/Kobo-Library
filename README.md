@@ -111,8 +111,7 @@ même niveau de confidentialité qu'une variable d'environnement Windows.
 - Aucun accès à la Kobo ni modification de `KoboReader.sqlite` à ce stade.
 
 ## Prochaines étapes
-1. Implémenter une synchronisation Kobo avec sauvegarde préalable de la base SQLite.
-2. Import d'un dossier d'EPUB :
+1. Import d'un dossier d'EPUB :
    - Import en masse des EPUB d'un dossier choisi (copie dans la
      bibliothèque, mêmes règles : jamais d'écrasement, EPUB source préservé).
    - Ignorer les livres déjà importés : la détection de doublon par
@@ -122,7 +121,17 @@ même niveau de confidentialité qu'une variable d'environnement Windows.
    - Import automatique : surveillance du dossier choisi — tout nouvel
      EPUB qui y apparaît est importé automatiquement, sans action de
      l'utilisateur (les doublons étant ignorés).
-3. Deux indices d'état sur les vignettes des livres importés :
+2. Deux indices d'état sur les vignettes des livres importés :
    « Métadonnées importées » et « Vignette importée ».
    Critères précis à définir à l'implémentation (métadonnées/couverture
    issues de l'import de l'EPUB, ou de l'enrichissement fournisseur ?).
+3. Sélection multiple et actions groupées : sélectionner plusieurs livres
+   (clic avec Ctrl/Maj) pour les supprimer (avec confirmation) ou éditer
+   en commun des champs cohérents — auteur, série, tome, langue, éditeur…
+   — une même valeur appliquée à tous les livres sélectionnés et
+   enregistrée en une fois.
+4. Aperçu sur sélection simple : la sélection d'un livre affiche un
+   aperçu — couverture en plus grand, résumé, notes, et autres infos
+   (auteur, série, éditeur, date, ISBN…). « Notes » n'est pas encore un
+   champ du modèle : à créer le cas échéant (migration SQLite).
+5. Implémenter une synchronisation Kobo avec sauvegarde préalable de la base SQLite.
