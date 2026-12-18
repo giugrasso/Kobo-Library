@@ -23,7 +23,10 @@ public class GoogleBooksProviderTests
                 "industryIdentifiers": [
                   { "type": "ISBN_10", "identifier": "0441013597" },
                   { "type": "ISBN_13", "identifier": "9780441013593" }
-                ]
+                ],
+                "imageLinks": {
+                  "thumbnail": "http://books.google.com/books/content?id=Dune&zoom=1"
+                }
               }
             },
             {
@@ -50,6 +53,8 @@ public class GoogleBooksProviderTests
         Assert.Equal("Une épopée sur la planète Arrakeen.", match.Description);
         Assert.Equal("en", match.Language);
         Assert.Equal("9780441013593", match.Isbn); // ISBN-13 préféré à l'ISBN-10
+        // Miniature Google en http remontée en https.
+        Assert.Equal("https://books.google.com/books/content?id=Dune&zoom=1", match.CoverImageUrl);
     }
 
     [Fact]
@@ -65,6 +70,24 @@ public class GoogleBooksProviderTests
         Assert.Null(minimal.Description);
         Assert.Null(minimal.Language);
         Assert.Null(minimal.Isbn);
+        Assert.Null(minimal.CoverImageUrl); // pas de « imageLinks »
+    }
+
+    [Fact]
+    public void ParseSearchResults_PrefereLaPlusGrandeMiniatureAnnoncee()
+    {
+        var json = """
+            { "items": [ { "volumeInfo": { "title": "Dune",
+              "imageLinks": {
+                "thumbnail": "http://books.google.com/t",
+                "medium": "http://books.google.com/m",
+                "large": "http://books.google.com/l"
+              } } } ] }
+            """;
+
+        var match = Assert.Single(GoogleBooksProvider.ParseSearchResults(json));
+
+        Assert.Equal("https://books.google.com/l", match.CoverImageUrl);
     }
 
     [Fact]

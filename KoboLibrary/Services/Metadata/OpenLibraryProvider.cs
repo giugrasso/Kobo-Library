@@ -13,7 +13,8 @@ public sealed class OpenLibraryProvider : IMetadataProvider
 {
     public const string ProviderName = "Open Library";
     private const string Endpoint = "https://openlibrary.org/search.json";
-    private const string Fields = "key,title,author_name,first_publish_year,publisher,isbn,language";
+    private const string CoverEndpoint = "https://covers.openlibrary.org/b/id";
+    private const string Fields = "key,title,author_name,first_publish_year,publisher,isbn,language,cover_i";
 
     private static readonly HttpClient Http = MetadataJson.CreateHttp();
 
@@ -58,11 +59,26 @@ public sealed class OpenLibraryProvider : IMetadataProvider
                 Publisher = MetadataJson.ReadStringArray(doc, "publisher").FirstOrDefault(),
                 PublishedDate = ReadYear(doc),
                 Language = MetadataJson.ReadStringArray(doc, "language").FirstOrDefault(),
-                Isbn = ReadIsbn(doc)
+                Isbn = ReadIsbn(doc),
+                CoverImageUrl = BuildCoverUrl(doc)
             });
         }
 
         return matches;
+    }
+
+    /// <summary>
+    /// URL de la couverture Open Library (taille « M ») à partir de
+    /// l'identifiant « cover_i » du document. Null si le document n'annonce
+    /// pas de couverture. Fonction pure, testable sans réseau.
+    /// </summary>
+    public static string? BuildCoverUrl(JsonElement doc)
+    {
+        if (!doc.TryGetProperty("cover_i", out var value) || value.ValueKind != JsonValueKind.Number)
+            return null;
+
+        var id = value.GetInt64();
+        return id > 0 ? $"{CoverEndpoint}/{id}-M.jpg" : null;
     }
 
     private static string? ReadYear(JsonElement doc)

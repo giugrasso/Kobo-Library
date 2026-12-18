@@ -79,6 +79,12 @@ même niveau de confidentialité qu'une variable d'environnement Windows.
   les champs non fournis par le fournisseur ne sont jamais effacés. Un
   fournisseur en panne (réseau, quota, délai) ne bloque pas les résultats
   des autres. Seuls titre/auteur/ISBN sont envoyés — jamais le fichier EPUB.
+- Téléchargement de la couverture du fournisseur (« 🖼 Couverture » dans la
+  fenêtre de recherche, activé quand le résultat annoncé une URL de
+  couverture) : l'image est enregistrée dans `Documents\KoboLibrary\Covers`
+  (doublons renommés automatiquement, jamais d'écrasement ; plafond 10 Mo).
+  Elle n'est appliquée à l'ouvrage que si le même résultat est ensuite
+  validé par « Appliquer » ; l'ancien fichier de couverture reste sur disque.
 - Paramètres de l'application (« ⚙ Paramètres » dans la sidebar) : clé API
   Google Books, enregistrée dans la base SQLite (`library.db`, table
   `Settings`) ; « Effacer » retire la clé.
@@ -87,11 +93,8 @@ même niveau de confidentialité qu'une variable d'environnement Windows.
 - Les auteurs et séries ne sont pas encore normalisés (texte brut en base),
   et les corrections de la fiche ne sont pas encore réécrites dans une copie
   de l'EPUB (ce sera fait à l'export/transfert).
-- Les fournisseurs de métadonnées ne renvoient pas la série ni le tome, et
-  la couverture fournisseur n'est pas encore téléchargée dans la
-  bibliothèque (la couverture locale reste affichée).
+- Les fournisseurs de métadonnées ne renvoient pas la série ni le tome.
 - Aucun accès à la Kobo ni modification de `KoboReader.sqlite` à ce stade.
 
 ## Prochaines étapes
-1. Télécharger la couverture choisie depuis le fournisseur de métadonnées.
-2. Implémenter une synchronisation Kobo avec sauvegarde préalable de la base SQLite.
+1. Implémenter une synchronisation Kobo avec sauvegarde préalable de la base SQLite.

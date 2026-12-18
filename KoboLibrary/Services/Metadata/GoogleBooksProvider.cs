@@ -141,11 +141,32 @@ public sealed class GoogleBooksProvider : IMetadataProvider
                 PublishedDate = MetadataJson.ReadString(volumeInfo, "publishedDate"),
                 Description = MetadataJson.ReadString(volumeInfo, "description"),
                 Language = MetadataJson.ReadString(volumeInfo, "language"),
-                Isbn = ReadIsbn(volumeInfo)
+                Isbn = ReadIsbn(volumeInfo),
+                CoverImageUrl = ReadCoverUrl(volumeInfo)
             });
         }
 
         return matches;
+    }
+
+    /// <summary>
+    /// URL de couverture la plus grande annoncée par « imageLinks »
+    /// (large &gt; medium &gt; thumbnail), passée en https. Fonction pure.
+    /// </summary>
+    private static string? ReadCoverUrl(JsonElement volumeInfo)
+    {
+        if (!volumeInfo.TryGetProperty("imageLinks", out var imageLinks)
+            || imageLinks.ValueKind != JsonValueKind.Object)
+            return null;
+
+        foreach (var key in new[] { "large", "medium", "thumbnail" })
+        {
+            var url = MetadataJson.ReadString(imageLinks, key);
+            if (url is not null)
+                return MetadataJson.UpgradeToHttps(url);
+        }
+
+        return null;
     }
 
     /// <summary>ISBN-13 préféré, puis ISBN-10, puis aucun identifiant connu.</summary>

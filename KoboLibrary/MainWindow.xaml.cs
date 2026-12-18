@@ -159,7 +159,7 @@ public partial class MainWindow : Window
 
     private void OpenBookDetail(Book book)
     {
-        var window = new BookDetailWindow(book, _library.Books, _library.Settings) { Owner = this };
+        var window = new BookDetailWindow(book, _library) { Owner = this };
         if (window.ShowDialog() == true)
             RefreshView();
     }

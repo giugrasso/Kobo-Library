@@ -2,6 +2,7 @@ using System.Windows;
 using KoboLibrary.Converters;
 using KoboLibrary.Data;
 using KoboLibrary.Models;
+using KoboLibrary.Services;
 using KoboLibrary.Services.Metadata;
 
 namespace KoboLibrary;
@@ -14,19 +15,19 @@ namespace KoboLibrary;
 public partial class BookDetailWindow : Window
 {
     private readonly Book _book;
-    private readonly BookRepository _repository;
+    private readonly LibraryService _library;
     private readonly MetadataSearchService _metadataSearch;
 
-    public BookDetailWindow(Book book, BookRepository repository, SettingsRepository settings)
+    public BookDetailWindow(Book book, LibraryService library)
     {
         InitializeComponent();
         _book = book;
-        _repository = repository;
+        _library = library;
 
         // Clé Google Books : la base (fenêtre Paramètres) prime sur la variable
         // d'environnement ; sans clé, le fournisseur répond 429 (quota anonyme).
         var apiKey = GoogleBooksProvider.ResolveApiKey(
-            settings.Get(SettingsRepository.GoogleBooksApiKey),
+            _library.Settings.Get(SettingsRepository.GoogleBooksApiKey),
             Environment.GetEnvironmentVariable(GoogleBooksProvider.ApiKeyEnvironmentVariable));
         _metadataSearch = new MetadataSearchService([new GoogleBooksProvider(apiKey), new OpenLibraryProvider()]);
 
@@ -78,7 +79,7 @@ public partial class BookDetailWindow : Window
 
         try
         {
-            _repository.Update(_book);
+            _library.Books.Update(_book);
             DialogResult = true;
             Close();
         }
@@ -91,7 +92,8 @@ public partial class BookDetailWindow : Window
     }
 
     /// <summary>Ouvre la recherche chez les fournisseurs ; le résultat sélectionné
-    /// remplit les champs (l'utilisateur valide ensuite avec « Enregistrer »).
+    /// remplit les champs et, le cas échéant, la couverture téléchargée est
+    /// appliquée à l'ouvrage (l'utilisateur valide ensuite avec « Enregistrer »).
     /// Règle projet : seul le titre/ISBN est envoyé, jamais le fichier EPUB.</summary>
     private void SearchMetadataButton_Click(object sender, RoutedEventArgs e)
     {
@@ -99,14 +101,16 @@ public partial class BookDetailWindow : Window
             ? _book.Isbn!
             : $"{_book.Title} {_book.Author}".Trim();
 
-        var window = new MetadataSearchWindow(initialQuery, _metadataSearch) { Owner = this };
+        var window = new MetadataSearchWindow(initialQuery, _metadataSearch, _library) { Owner = this };
         if (window.ShowDialog() == true && window.SelectedMatch is MetadataMatch match)
-            ApplyMatch(match);
+            ApplyMatch(match, window.SelectedCoverPath);
     }
 
     /// <summary>Remplit les champs avec les valeurs fournies par le fournisseur.
-    /// Les champs non fournis (série, tome…) ne sont jamais effacés.</summary>
-    private void ApplyMatch(MetadataMatch match)
+    /// Les champs non fournis (série, tome…) ne sont jamais effacés. La
+    /// couverture (si téléchargée pour ce résultat) remplace le chemin de la
+    /// couverture de l'ouvrage — l'ancien fichier reste sur le disque.</summary>
+    private void ApplyMatch(MetadataMatch match, string? coverPath)
     {
         if (!string.IsNullOrWhiteSpace(match.Title))
             TitleBox.Text = match.Title;
@@ -123,7 +127,20 @@ public partial class BookDetailWindow : Window
         if (!string.IsNullOrWhiteSpace(match.Isbn))
             IsbnBox.Text = match.Isbn;
 
-        MetadataStatusText.Text = $"Métadonnées « {match.Provider} » appliquées — vérifie puis enregistre.";
+        if (coverPath is not null)
+        {
+            _book.CoverPath = coverPath;
+            var cover = CoverPathToImageConverter.TryLoad(coverPath);
+            if (cover is not null)
+            {
+                CoverImage.Source = cover;
+                CoverImage.Visibility = Visibility.Visible;
+            }
+        }
+
+        MetadataStatusText.Text = $"Métadonnées « {match.Provider} » appliquées" +
+            (coverPath is not null ? " · couverture mise à jour" : "") +
+            " — vérifie puis enregistre.";
     }
 
     private static string? NullIfEmpty(string value)

@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using KoboLibrary.Models;
+using KoboLibrary.Services;
 using KoboLibrary.Services.Metadata;
 
 namespace KoboLibrary;
@@ -10,19 +11,36 @@ namespace KoboLibrary;
 /// Recherche de métadonnées chez les fournisseurs officiels (Google Books,
 /// Open Library). Le résultat sélectionné est renvoyé à la fiche ouvrage,
 /// qui remplit ses champs — l'utilisateur valide ensuite avec « Enregistrer ».
+/// La couverture annoncée par le fournisseur peut être téléchargée dans la
+/// bibliothèque (« 🖼 Couverture ») ; elle n'est appliquée à l'ouvrage que si
+/// le même résultat est ensuite validé par « Appliquer ».
 /// Règle projet : seul le titre/ISBN est envoyé, jamais le fichier EPUB.
 /// </summary>
 public partial class MetadataSearchWindow : Window
 {
     private readonly MetadataSearchService _searchService;
+    private readonly LibraryService _library;
+    private readonly CoverDownloader _coverDownloader = new();
+
+    /// <summary>Résultat pour lequel la couverture a été téléchargée (null si aucun).</summary>
+    private MetadataMatch? _downloadedFor;
+    private string? _downloadedCoverPath;
 
     /// <summary>Résultat sélectionné, renseigné quand la fenêtre se valide (DialogResult = true).</summary>
     public MetadataMatch? SelectedMatch { get; private set; }
 
-    public MetadataSearchWindow(string initialQuery, MetadataSearchService searchService)
+    /// <summary>
+    /// Chemin de la couverture téléchargée pour le résultat sélectionné au
+    /// moment de valider, ou null si aucune couverture n'a été téléchargée
+    /// pour ce résultat.
+    /// </summary>
+    public string? SelectedCoverPath => ReferenceEquals(_downloadedFor, SelectedMatch) ? _downloadedCoverPath : null;
+
+    public MetadataSearchWindow(string initialQuery, MetadataSearchService searchService, LibraryService library)
     {
         InitializeComponent();
         _searchService = searchService;
+        _library = library;
         QueryBuilder.Text = initialQuery;
         QueryBuilder.SelectAll();
         StatusText.Text = "Saisis un titre, un auteur ou un ISBN, puis clique « Rechercher ».";
@@ -64,8 +82,12 @@ public partial class MetadataSearchWindow : Window
         }
     }
 
-    private void ResultsList_SelectionChanged(object sender, SelectionChangedEventArgs e) =>
-        ApplyButton.IsEnabled = ResultsList.SelectedItem is MetadataMatch;
+    private void ResultsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        var match = ResultsList.SelectedItem as MetadataMatch;
+        ApplyButton.IsEnabled = match is not null;
+        DownloadCoverButton.IsEnabled = match?.CoverImageUrl is not null;
+    }
 
     private void ResultsList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
@@ -77,6 +99,40 @@ public partial class MetadataSearchWindow : Window
     {
         if (ResultsList.SelectedItem is MetadataMatch match)
             ApplySelection(match);
+    }
+
+    /// <summary>
+    /// Télécharge la couverture du résultat sélectionné et l'enregistre dans
+    /// le dossier Covers de la bibliothèque (jamais d'écrasement : renommage
+    /// automatique). L'ouvrage n'est pas modifié tant que « Appliquer » n'est
+    /// pas cliqué sur le même résultat.
+    /// </summary>
+    private async void DownloadCoverButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ResultsList.SelectedItem is not MetadataMatch match || match.CoverImageUrl is null)
+            return;
+
+        DownloadCoverButton.IsEnabled = false;
+        DownloadCoverButton.Content = "Téléchargement…";
+        try
+        {
+            var cover = await _coverDownloader.FetchAsync(match.CoverImageUrl);
+            _downloadedCoverPath = _library.SaveDownloadedCover(
+                cover.Data, cover.ContentType, match.Title ?? "couverture");
+            _downloadedFor = match;
+
+            StatusText.Text = $"✓ Couverture téléchargée pour « {match.Title} » — " +
+                              "elle sera appliquée à l'ouvrage si tu valides ce résultat (« Appliquer »).";
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Échec du téléchargement de la couverture :\n{ex.Message}";
+        }
+        finally
+        {
+            DownloadCoverButton.Content = "🖼  Couverture";
+            DownloadCoverButton.IsEnabled = (ResultsList.SelectedItem as MetadataMatch)?.CoverImageUrl is not null;
+        }
     }
 
     private void ApplySelection(MetadataMatch match)
@@ -96,6 +152,7 @@ public partial class MetadataSearchWindow : Window
         {
             ResultsList.ItemsSource = null;
             ApplyButton.IsEnabled = false;
+            DownloadCoverButton.IsEnabled = false;
             StatusText.Text = "Recherche en cours chez Google Books et Open Library…";
         }
     }

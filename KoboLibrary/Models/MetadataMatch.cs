@@ -18,6 +18,14 @@ public sealed class MetadataMatch
     public string? Language { get; init; }
     public string? Isbn { get; init; }
 
+    /// <summary>
+    /// URL de la couverture renvoyée par le fournisseur (Google Books
+    /// « imageLinks », Open Library « cover_i »). Null si le fournisseur
+    /// n'annonce pas de couverture : le bouton de téléchargement est alors
+    /// désactivé. L'URL est téléchargée telle quelle (jamais devinée).
+    /// </summary>
+    public string? CoverImageUrl { get; init; }
+
     /// <summary>Auteurs joints par « , » (affichage + champ Auteur de la fiche).</summary>
     public string AuthorsLabel => Authors.Count > 0 ? string.Join(", ", Authors) : "Auteur inconnu";
 

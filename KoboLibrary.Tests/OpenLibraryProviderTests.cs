@@ -1,3 +1,4 @@
+using System.Text.Json;
 using KoboLibrary.Services.Metadata;
 using Xunit;
 
@@ -16,7 +17,8 @@ public class OpenLibraryProviderTests
               "first_publish_year": 1965,
               "publisher": ["Chilton Books", "ACE Books"],
               "isbn": ["0441013597", "9780441013593", "pas-un-isbn"],
-              "language": ["eng"]
+              "language": ["eng"],
+              "cover_i": 8231991
             },
             {
               "key": "/works/OL1W",
@@ -41,6 +43,7 @@ public class OpenLibraryProviderTests
         Assert.Equal("eng", match.Language);
         Assert.Equal("9780441013593", match.Isbn);       // ISBN-13 valide préféré
         Assert.Null(match.Description);                  // la recherche ne renvoie pas de description
+        Assert.Equal("https://covers.openlibrary.org/b/id/8231991-M.jpg", match.CoverImageUrl);
     }
 
     [Fact]
@@ -55,6 +58,27 @@ public class OpenLibraryProviderTests
         Assert.Null(minimal.PublishedDate);
         Assert.Null(minimal.Language);
         Assert.Null(minimal.Isbn);
+        Assert.Null(minimal.CoverImageUrl); // pas de « cover_i »
+    }
+
+    [Fact]
+    public void BuildCoverUrl_CoveriInvalideRetourneNull()
+    {
+        using var zero = JsonDocument.Parse("""{"cover_i": 0}""");
+        using var absent = JsonDocument.Parse("""{"title": "Sans couverture"}""");
+        using var texte = JsonDocument.Parse("""{"cover_i": "8231991"}""");
+
+        Assert.Null(OpenLibraryProvider.BuildCoverUrl(zero.RootElement));
+        Assert.Null(OpenLibraryProvider.BuildCoverUrl(absent.RootElement));
+        Assert.Null(OpenLibraryProvider.BuildCoverUrl(texte.RootElement));
+    }
+
+    [Fact]
+    public void BuildSearchUrl_DemandeLeChampCoverI()
+    {
+        var url = OpenLibraryProvider.BuildSearchUrl("Dune");
+
+        Assert.Contains("cover_i", url);
     }
 
     [Fact]

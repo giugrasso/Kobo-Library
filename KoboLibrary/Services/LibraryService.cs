@@ -69,6 +69,38 @@ public sealed class LibraryService
         return destination;
     }
 
+    /// <summary>
+    /// Enregistre une couverture téléchargée depuis un fournisseur de
+    /// métadonnées dans le dossier Covers, nommée d'après l'ouvrage. Comme
+    /// pour l'import EPUB, un fichier existant n'est jamais écrasé :
+    /// renommage automatique «  (2) », «  (3) »… Retourne le chemin écrit.
+    /// </summary>
+    public string SaveDownloadedCover(byte[] data, string? mimeType, string baseName)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        if (data.Length == 0)
+            throw new ArgumentException("Aucune donnée de couverture.", nameof(data));
+
+        var name = SanitizeFileName(baseName);
+        var extension = ExtensionFromMimeType(mimeType);
+        var destination = Path.Combine(CoversRoot, name + extension);
+        var index = 2;
+        while (File.Exists(destination))
+            destination = Path.Combine(CoversRoot, $"{name} ({index++}){extension}");
+
+        File.WriteAllBytes(destination, data);
+        return destination;
+    }
+
+    /// <summary>Remplace les caractères interdits dans un nom de fichier Windows.</summary>
+    private static string SanitizeFileName(string? name)
+    {
+        var sanitized = string.IsNullOrWhiteSpace(name) ? "couverture" : name.Trim();
+        foreach (var character in Path.GetInvalidFileNameChars())
+            sanitized = sanitized.Replace(character, '-');
+        return sanitized.Trim().TrimEnd('.', ' ');
+    }
+
     private static string ExtensionFromMimeType(string? mimeType) => mimeType?.ToLowerInvariant() switch
     {
         "image/jpeg" or "image/jpg" => ".jpg",

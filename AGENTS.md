@@ -135,7 +135,13 @@ désactiver le nullable pour les faire disparaître.
 ouvrage + édition des métadonnées, schéma SQLite v2 avec colonne `isbn`),
 4 (vue regroupée par auteur/série, `BookQuery` + `BookGroup`) et 5
 (fournisseurs de métadonnées Google Books + Open Library, couche
-`Services/Metadata`, 84 tests) terminées, plus les paramètres en base
-(table `Settings`, migration v3, fenêtre `SettingsWindow`). Voir
-« Prochaines étapes » du `README.md` : téléchargement de la couverture
-fournisseur → Kobo. Ne pas traiter ces étapes comme déjà faites.
+`Services/Metadata`) terminées, plus les paramètres en base (table
+`Settings`, migration v3, fenêtre `SettingsWindow`) et le téléchargement de
+la couverture du fournisseur (`MetadataMatch.CoverImageUrl` annoncée par
+l'API — jamais devinée ; `CoverDownloader` télécharge et valide ;
+`LibraryService.SaveDownloadedCover` écrit dans Covers avec renommage
+«  (2) » comme l'import ; le bouton « 🖼 Couverture » de
+`MetadataSearchWindow` ne l'applique à l'ouvrage que si le MÊME résultat
+est ensuite « Appliqué »). 100 tests. Voir « Prochaines étapes » du
+`README.md` : synchronisation Kobo. Ne pas traiter cette étape comme déjà
+faite.

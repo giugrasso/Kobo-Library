@@ -15,4 +15,9 @@
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Constructeur de test de CoverDownloader (handler HTTP injecté, hors réseau). -->
+    <InternalsVisibleTo Include="KoboLibrary.Tests" />
+  </ItemGroup>
+
 </Project>

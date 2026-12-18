@@ -98,6 +98,57 @@ public class LibraryServiceTests : IDisposable
     }
 
     [Fact]
+    public void SaveDownloadedCover_EcritDansCoversAvecBonneExtension()
+    {
+        var service = CreateService();
+        var data = new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 9, 8, 7 };
+
+        var destination = service.SaveDownloadedCover(data, "image/jpeg", "Dune");
+
+        Assert.Equal(Path.Combine(service.CoversRoot, "Dune.jpg"), destination);
+        Assert.Equal(data, File.ReadAllBytes(destination));
+    }
+
+    [Fact]
+    public void SaveDownloadedCover_NJamaisEcrase_RenomageAutomatique()
+    {
+        var service = CreateService();
+        var first = new byte[] { 1, 1, 1 };
+        var second = new byte[] { 2, 2, 2 };
+
+        var destination1 = service.SaveDownloadedCover(first, "image/png", "Dune");
+        var destination2 = service.SaveDownloadedCover(second, "image/png", "Dune");
+
+        Assert.Equal(Path.Combine(service.CoversRoot, "Dune.png"), destination1);
+        Assert.Equal(Path.Combine(service.CoversRoot, "Dune (2).png"), destination2);
+        Assert.Equal(first, File.ReadAllBytes(destination1)); // l'original reste intact
+        Assert.Equal(second, File.ReadAllBytes(destination2));
+    }
+
+    [Fact]
+    public void SaveDownloadedCover_SanitizesInvalidCharacters()
+    {
+        var service = CreateService();
+
+        var destination = service.SaveDownloadedCover([1, 2], "image/jpeg", "Mon/Livre: Édité? 2024");
+
+        var name = Path.GetFileName(destination);
+        Assert.DoesNotContain('/', name);
+        Assert.DoesNotContain(':', name);
+        Assert.DoesNotContain('?', name);
+        Assert.True(File.Exists(destination));
+    }
+
+    [Fact]
+    public void SaveDownloadedCover_RejectsEmptyData()
+    {
+        var service = CreateService();
+
+        Assert.Throws<ArgumentException>(() => service.SaveDownloadedCover([], "image/jpeg", "Dune"));
+        Assert.Throws<ArgumentNullException>(() => service.SaveDownloadedCover(null!, "image/jpeg", "Dune"));
+    }
+
+    [Fact]
     public void LeServiceExposseUnDepotDeLivresFonctionnelDansLaBibliotheque()
     {
         var service = CreateService();

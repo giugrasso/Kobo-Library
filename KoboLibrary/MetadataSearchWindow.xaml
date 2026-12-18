@@ -64,7 +64,11 @@
 
         <Grid Grid.Row="4" Margin="0,14,0,0">
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                <Button x:Name="ApplyButton" Content="Appliquer" IsEnabled="False" MinWidth="120"
+                <Button x:Name="DownloadCoverButton" Content="🖼  Couverture" IsEnabled="False" MinWidth="130"
+                        Background="#2B3543"
+                        ToolTip="Télécharge la couverture du résultat sélectionné dans la bibliothèque (dossier Covers)"
+                        Click="DownloadCoverButton_Click"/>
+                <Button x:Name="ApplyButton" Content="Appliquer" IsEnabled="False" MinWidth="120" Margin="10,0,0,0"
                         Background="#1A9FFF" Foreground="White" FontWeight="SemiBold"
                         ToolTip="Remplit les champs de la fiche ouvrage avec les valeurs fournies"
                         Click="ApplyButton_Click"/>

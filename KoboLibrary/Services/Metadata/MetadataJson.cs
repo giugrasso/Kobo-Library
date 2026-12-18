@@ -33,6 +33,17 @@ internal static class MetadataJson
             .ToList();
     }
 
+    /// <summary>
+    /// Passe une URL en https : Google Books renvoie ses miniatures en
+    /// « http://books.google.com/... » alors que l'hôte sert déjà le https.
+    /// Toute autre URL (dont les null) est retournée telle quelle. Fonction
+    /// pure, testable sans réseau.
+    /// </summary>
+    public static string? UpgradeToHttps(string? url) =>
+        url is not null && url.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+            ? "https://" + url["http://".Length..]
+            : url;
+
     public static HttpClient CreateHttp()
     {
         var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
