@@ -119,6 +119,30 @@ public class BookRepositoryTests : IDisposable
     }
 
     [Fact]
+    public void DeleteRetireLOuvrageDeLaBase()
+    {
+        var repository = CreateRepository();
+        var garde = repository.Add(CreateBook("garde.epub", "Conservé"));
+        var supprime = repository.Add(CreateBook("supprime.epub", "Supprimé"));
+
+        var result = repository.Delete(supprime.Id);
+
+        Assert.True(result);
+        var restants = repository.GetAll();
+        var livre = Assert.Single(restants);
+        Assert.Equal(garde.Id, livre.Id);
+        Assert.Null(repository.GetByFilePath(supprime.FilePath));
+    }
+
+    [Fact]
+    public void DeleteIdentifiantInexistantRetourneFalse()
+    {
+        var repository = CreateRepository();
+
+        Assert.False(repository.Delete(9999));
+    }
+
+    [Fact]
     public void LaBaseEstCreeEtMigreeALaVersion1()
     {
         var database = new LibraryDatabase(DatabasePath);

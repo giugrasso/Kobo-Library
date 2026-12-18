@@ -107,7 +107,13 @@
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
                             <Border Width="155" Margin="0,0,22,25" Background="#1A1F28" CornerRadius="8"
-                                    Padding="10">
+                                    Padding="10" ToolTip="Clic droit : actions sur le livre">
+                                <Border.ContextMenu>
+                                    <ContextMenu>
+                                        <MenuItem Header="Supprimer de la bibliothèque…"
+                                                  Click="DeleteBookMenuItem_Click"/>
+                                    </ContextMenu>
+                                </Border.ContextMenu>
                                 <StackPanel>
                                     <Border Height="205" Background="#283443" CornerRadius="5">
                                         <Grid>

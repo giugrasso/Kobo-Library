@@ -88,6 +88,20 @@ public sealed class BookRepository
         return reader.Read() ? ReadBook(reader) : null;
     }
 
+    /// <summary>
+    /// Supprime l'enregistrement d'un ouvrage de la base. Ne touche pas aux
+    /// fichiers EPUB/couvertures sur le disque (règle « pas de perte de données »).
+    /// Retourne false si aucun ouvrage ne portait cet identifiant.
+    /// </summary>
+    public bool Delete(long id)
+    {
+        using var connection = _database.CreateConnection();
+        using var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM Books WHERE id = $id;";
+        command.Parameters.AddWithValue("$id", id);
+        return command.ExecuteNonQuery() > 0;
+    }
+
     private static Book ReadBook(SqliteDataReader reader) => new()
     {
         Id = reader.GetInt64(0),

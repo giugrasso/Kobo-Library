@@ -136,6 +136,37 @@ public partial class MainWindow : Window
     private sealed record ImportResult(List<Book> Books, List<string> Failures);
 
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e) => RefreshView();
+
+    /// <summary>Suppression d'un livre : confirmation explicite, seul l'enregistrement
+    /// en base est retiré ; les fichiers EPUB et couverture restent sur le disque.</summary>
+    private void DeleteBookMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not MenuItem { DataContext: Book book })
+            return;
+
+        var confirmation = MessageBox.Show(
+            $"Supprimer « {book.Title} » de la bibliothèque ?\n\n" +
+            $"Seul l'enregistrement est supprimé. Le fichier EPUB et sa couverture " +
+            $"restent dans :\n{_library.LibraryRoot}",
+            "Suppression d'un livre",
+            MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+
+        if (confirmation != MessageBoxResult.Yes)
+            return;
+
+        try
+        {
+            _library.Books.Delete(book.Id);
+            _books.Remove(book);
+            RefreshView();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(
+                $"Impossible de supprimer « {book.Title} » :\n{ex.Message}",
+                "Erreur de suppression", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
     private void SortCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (IsInitialized) RefreshView();

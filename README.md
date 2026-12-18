@@ -29,6 +29,9 @@ dotnet test   # exécute les tests de KoboLibrary.Tests
   enregistrée dans `Documents\KoboLibrary\Covers` et affichée dans la grille.
 - Persistance SQLite (`library.db` dans le dossier de la bibliothèque) :
   la collection est rechargée au démarrage de l'application.
+- Suppression d'un livre (clic droit sur la vignette) : avec confirmation,
+  seul l'enregistrement en base est retiré — les fichiers EPUB et couvertures
+  restent dans `Documents\KoboLibrary` (aucune perte de données).
 
 ## Limites de ce prototype
 - Pas encore de fiche ouvrage ni d'édition des métadonnées ; les auteurs
