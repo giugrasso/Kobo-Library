@@ -84,6 +84,27 @@ public class BookRepositoryTests : IDisposable
     }
 
     [Fact]
+    public void MiseAJourPersisteLeCheminDeCouverture()
+    {
+        // Non-régression : la couverture téléchargée depuis un fournisseur est
+        // écrite en mémoire (BookDetailWindow.ApplyMatchAsync) puis enregistrée
+        // par Update — le chemin doit survivre au redémarrage de l'application.
+        var repository = CreateRepository();
+        var book = CreateBook("couverture.epub");
+        book.CoverPath = "";
+        repository.Add(book);
+
+        var loaded = Assert.Single(repository.GetAll());
+        Assert.Equal("", loaded.CoverPath);
+
+        loaded.CoverPath = @"C:\Bibliothèque\Covers\nouvelle-couverture.jpg";
+        Assert.True(repository.Update(loaded));
+
+        var reload = Assert.Single(repository.GetAll());
+        Assert.Equal(@"C:\Bibliothèque\Covers\nouvelle-couverture.jpg", reload.CoverPath);
+    }
+
+    [Fact]
     public void DrapeauxEnrichissementDefautFauxPuisPersistes()
     {
         var repository = CreateRepository();

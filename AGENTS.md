@@ -162,6 +162,11 @@ désactiver le nullable pour les faire disparaître.
   ordinaux 16/17 dans `BookRepository.ReadBook` — ajouter une colonne =
   l'ajouter en fin de SELECT et recaler les ordinaux, sinon `IndexOutOfRange`
   au premier chargement.
+- `BookRepository.Update` persiste `cover_path` : une couverture fournisseur
+  téléchargée depuis la fiche (`BookDetailWindow.ApplyMatchAsync` écrit le
+  chemin en mémoire) doit survivre au redémarrage. Ne jamais retirer cette
+  colonne de l'UPDATE (bug rencontré : couverture perdue au relancement).
+  `file_path`, lui, ne change jamais via Update.
 - Badges « Métadonnées/Vignette importées » : ils ne reflètent QUE
   l'enrichissement depuis un fournisseur (`Book.MetadataEnriched` /
   `CoverEnriched`, migration v6), jamais l'import brut d'un EPUB. Le drapeau

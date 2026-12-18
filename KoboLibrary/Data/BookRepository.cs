@@ -151,9 +151,10 @@ public sealed class BookRepository
     }
 
     /// <summary>
-    /// Met à jour les champs éditables de la fiche ouvrage (le chemin du fichier
-    /// et la couverture ne changent pas ici). Retourne false si l'ouvrage
-    /// n'existe plus en base.
+    /// Met à jour les champs éditables de la fiche ouvrage, y compris le chemin
+    /// de la couverture (une couverture fournisseur téléchargée depuis la fiche
+    /// doit survivre au redémarrage). Le chemin du fichier EPUB, lui, ne change
+    /// jamais ici. Retourne false si l'ouvrage n'existe plus en base.
     /// </summary>
     public bool Update(Book book)
     {
@@ -167,8 +168,8 @@ public sealed class BookRepository
             UPDATE Books
             SET title = $title, author = $author, series = $series, volume_number = $volumeNumber,
                 isbn = $isbn, identifier = $identifier, language = $language, publisher = $publisher,
-                published_date = $publishedDate, description = $description, notes = $notes,
-                metadata_enriched = $metadataEnriched, cover_enriched = $coverEnriched,
+                published_date = $publishedDate, description = $description, cover_path = $coverPath,
+                notes = $notes, metadata_enriched = $metadataEnriched, cover_enriched = $coverEnriched,
                 date_modified = $dateModified
             WHERE id = $id;
             """;
@@ -183,6 +184,7 @@ public sealed class BookRepository
         command.Parameters.AddWithValue("$publisher", (object?)book.Publisher ?? DBNull.Value);
         command.Parameters.AddWithValue("$publishedDate", (object?)book.PublishedDate ?? DBNull.Value);
         command.Parameters.AddWithValue("$description", (object?)book.Description ?? DBNull.Value);
+        command.Parameters.AddWithValue("$coverPath", (object?)book.CoverPath ?? DBNull.Value);
         command.Parameters.AddWithValue("$notes", book.Notes);
         command.Parameters.AddWithValue("$metadataEnriched", book.MetadataEnriched ? 1 : 0);
         command.Parameters.AddWithValue("$coverEnriched", book.CoverEnriched ? 1 : 0);
