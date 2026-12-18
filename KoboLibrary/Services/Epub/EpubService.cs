@@ -100,9 +100,12 @@ public sealed class EpubService
         var manifest = package.Element(OpfNs + "manifest") ?? package.Element("manifest");
 
         var title = FirstText(metadata, "title");
+        // Certains OPF déclarent le même auteur plusieurs fois : dédupliquer en
+        // préservant l'ordre (comparaison exacte, "McFadden, Freida" ≠ "Freida McFadden").
         var authors = metadata?.Elements(DcNs + "creator")
             .Select(e => (e.Value ?? "").Trim())
             .Where(v => v.Length > 0)
+            .Distinct(StringComparer.Ordinal)
             .ToList() ?? [];
         var language = FirstText(metadata, "language");
         var publisher = FirstText(metadata, "publisher");

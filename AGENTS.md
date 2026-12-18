@@ -21,11 +21,13 @@ non testée sur une vraie Clara BW ne doit pas être présentée comme disponibl
   voir les métadonnées extraites) ; sans EPUB, le test passe silencieusement.
 - Le code applicatif reste minimal : `App.xaml` → `MainWindow` en code-behind
   (pas encore de MVVM, même si c'est la cible), `Models/`,
-  `Services/LibraryService.cs`, `Services/Epub/EpubService.cs`.
-  Ne pas inventer de couches absentes.
+  `Services/LibraryService.cs`, `Services/Epub/EpubService.cs`,
+  `Data/LibraryDatabase.cs` + `Data/BookRepository.cs` (SQLite via
+  `Microsoft.Data.Sqlite`). Ne pas inventer de couches absentes.
 - Racine de bibliothèque codée en dur dans `LibraryService.LibraryRoot`
   (`Documents\KoboLibrary`), créée au constructeur du service ; le
   constructeur accepte une racine optionnelle (utilisée par les tests).
+  La base SQLite `library.db` vit dans cette racine (précédent Calibre).
 
 ## Commandes
 
@@ -53,6 +55,10 @@ désactiver le nullable pour les faire disparaître.
   (`EpubService.FindEntry`) car les archives varient.
 - Les messages utilisateur sont en français et passent par `MessageBox` ;
   les erreurs d'import nomment le fichier fautif.
+- `LibraryDatabase.CreateConnection` utilise `Pooling=False` : avec le
+  pooling activé, Microsoft.Data.Sqlite garde la connexion ouverte après
+  `Dispose`, ce qui verrouille `library.db` sur Windows (dossiers de test
+  non supprimables, bibliothèque non déplaçable). Ne pas retirer.
 
 ## Règles projet non négociables
 
@@ -71,6 +77,7 @@ désactiver le nullable pour les faire disparaître.
 
 ## Roadmap
 
-Étape 1 (métadonnées OPF + couvertures) terminée et testée. Voir « Prochaines
-étapes » du `README.md` : SQLite → fiche ouvrage → Auteur/Série/Tome →
-fournisseurs → Kobo. Ne pas traiter ces étapes comme déjà faites.
+Étapes 1 (métadonnées OPF + couvertures) et 2 (persistance SQLite) terminées
+et testées. Voir « Prochaines étapes » du `README.md` : fiche ouvrage →
+Auteur/Série/Tome → fournisseurs → Kobo. Ne pas traiter ces étapes comme déjà
+faites.

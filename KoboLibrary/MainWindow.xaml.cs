@@ -20,7 +20,25 @@ public partial class MainWindow : Window
         InitializeComponent();
         BooksItems.ItemsSource = _books;
         LibraryPathText.Text = $"Bibliothèque : {_library.LibraryRoot}";
+        LoadPersistedBooks();
         RefreshView();
+    }
+
+    private void LoadPersistedBooks()
+    {
+        try
+        {
+            foreach (var book in _library.Books.GetAll())
+                _books.Add(book);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(
+                $"Impossible de charger la bibliothèque persistée :\n{ex.Message}\n\n" +
+                "Les livres de ce dossier ne seront pas affichés. " +
+                "Le fichier database se trouve dans le dossier de la bibliothèque (library.db).",
+                "Erreur de chargement", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
     }
 
     private async void ImportButton_Click(object sender, RoutedEventArgs e)
@@ -84,7 +102,7 @@ public partial class MainWindow : Window
                 var metadata = _epub.ReadMetadata(destination);
                 var coverPath = _library.SaveCover(destination, metadata.CoverImage, metadata.CoverMimeType);
 
-                books.Add(new Book
+                var book = new Book
                 {
                     Title = string.IsNullOrWhiteSpace(metadata.Title)
                         ? Path.GetFileNameWithoutExtension(destination)
@@ -94,9 +112,17 @@ public partial class MainWindow : Window
                         : "Métadonnées à identifier",
                     Series = metadata.Series ?? "",
                     VolumeNumber = metadata.VolumeNumber ?? "",
+                    Identifier = metadata.Identifier,
+                    Language = metadata.Language,
+                    Publisher = metadata.Publisher,
+                    PublishedDate = metadata.PublishedDate,
+                    Description = metadata.Description,
                     FilePath = destination,
                     CoverPath = coverPath ?? ""
-                });
+                };
+
+                _library.Books.Add(book); // persistance SQLite
+                books.Add(book);
             }
             catch (Exception ex)
             {

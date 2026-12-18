@@ -22,20 +22,20 @@ dotnet test   # exécute les tests de KoboLibrary.Tests
 - Première fenêtre avec barre latérale, recherche et tri.
 - Import multiple de fichiers EPUB (copie dans `Documents\KoboLibrary`,
   doublons renommés automatiquement, jamais d'écrasement).
-- Lecture des métadonnées du fichier OPF : titre, auteurs (multiples),
-  série et numéro de tome (OPF 3 « belongs-to-collection » ou métadonnées
-  calibre), langue, éditeur, date, description, identifiant.
+- Lecture des métadonnées du fichier OPF : titre, auteurs (multiples,
+  dédupliqués), série et numéro de tome (OPF 3 « belongs-to-collection » ou
+  métadonnées calibre), langue, éditeur, date, description, identifiant.
 - Extraction de la couverture déclarée dans le package (EPUB 2 et 3),
   enregistrée dans `Documents\KoboLibrary\Covers` et affichée dans la grille.
+- Persistance SQLite (`library.db` dans le dossier de la bibliothèque) :
+  la collection est rechargée au démarrage de l'application.
 
 ## Limites de ce prototype
-- La bibliothèque n'est pas encore persistée en base SQLite : la liste des
-  livres est reconstruite à chaque import (pas de rechargement au démarrage).
-- Pas encore de fiche ouvrage ni d'édition des métadonnées.
+- Pas encore de fiche ouvrage ni d'édition des métadonnées ; les auteurs
+  et séries ne sont pas encore normalisés (texte brut en base).
 - Aucun accès à la Kobo ni modification de `KoboReader.sqlite` à ce stade.
 
 ## Prochaines étapes
-1. Persister les livres dans SQLite.
-2. Ajouter un écran de correction des métadonnées et de gestion Auteur/Série/Tome.
-3. Ajouter les fournisseurs de métadonnées via des API officielles.
-4. Implémenter une synchronisation Kobo avec sauvegarde préalable de la base SQLite.
+1. Ajouter un écran de correction des métadonnées et de gestion Auteur/Série/Tome.
+2. Ajouter les fournisseurs de métadonnées via des API officielles.
+3. Implémenter une synchronisation Kobo avec sauvegarde préalable de la base SQLite.

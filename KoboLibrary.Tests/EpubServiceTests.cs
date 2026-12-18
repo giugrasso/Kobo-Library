@@ -68,6 +68,29 @@ public class EpubServiceTests : IDisposable
     }
 
     [Fact]
+    public void ReadMetadata_AuteurDupliqueDansLOpfDeduplique()
+    {
+        const string opf = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+              <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+                <dc:title>Livre à auteurs en double</dc:title>
+                <dc:creator>Lisa Jewell</dc:creator>
+                <dc:creator>Lisa Jewell</dc:creator>
+                <dc:creator>Autre Auteur</dc:creator>
+              </metadata>
+              <manifest/>
+              <spine/>
+            </package>
+            """;
+        var path = WriteEpub(EpubBuilder.Build(opfContent: opf));
+
+        var metadata = _service.ReadMetadata(path);
+
+        Assert.Equal(["Lisa Jewell", "Autre Auteur"], metadata.Authors);
+    }
+
+    [Fact]
     public void ReadMetadata_SerieEpub3AvecPositionDuTome()
     {
         const string opf = """

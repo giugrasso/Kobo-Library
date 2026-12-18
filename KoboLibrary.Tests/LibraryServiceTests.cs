@@ -1,3 +1,4 @@
+using KoboLibrary.Models;
 using KoboLibrary.Services;
 using Xunit;
 
@@ -94,5 +95,18 @@ public class LibraryServiceTests : IDisposable
         var service = CreateService();
 
         Assert.True(Directory.Exists(service.CoversRoot));
+    }
+
+    [Fact]
+    public void LeServiceExposseUnDepotDeLivresFonctionnelDansLaBibliotheque()
+    {
+        var service = CreateService();
+
+        Assert.Equal(Path.Combine(service.LibraryRoot, "library.db"), service.DatabasePath);
+
+        service.Books.Add(new Book { Title = "Livre persisté", FilePath = Path.Combine(service.LibraryRoot, "x.epub") });
+
+        var loaded = Assert.Single(service.Books.GetAll());
+        Assert.Equal("Livre persisté", loaded.Title);
     }
 }

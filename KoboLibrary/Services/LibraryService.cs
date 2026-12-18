@@ -1,4 +1,6 @@
 using System.IO;
+using KoboLibrary.Data;
+
 namespace KoboLibrary.Services;
 
 public sealed class LibraryService
@@ -6,6 +8,12 @@ public sealed class LibraryService
     public string LibraryRoot { get; }
 
     public string CoversRoot => Path.Combine(LibraryRoot, "Covers");
+
+    /// <summary>Base SQLite de la bibliothèque, dans le dossier de la bibliothèque.</summary>
+    public string DatabasePath => Path.Combine(LibraryRoot, "library.db");
+
+    /// <summary>Dépôt des ouvrages persistés.</summary>
+    public BookRepository Books { get; }
 
     /// <param name="libraryRoot">
     /// Racine de la bibliothèque. Par défaut <c>Documents\KoboLibrary</c>.
@@ -17,6 +25,7 @@ public sealed class LibraryService
             ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "KoboLibrary");
         Directory.CreateDirectory(LibraryRoot);
         Directory.CreateDirectory(CoversRoot);
+        Books = new BookRepository(new LibraryDatabase(DatabasePath));
     }
 
     public string ImportEpub(string sourcePath)
