@@ -144,6 +144,19 @@
                 </ItemsControl>
             </ScrollViewer>
 
+            <!-- État vide : affiché quand la grille ne montre aucun livre -->
+            <StackPanel x:Name="EmptyStatePanel" Grid.Row="2" Visibility="Collapsed"
+                        VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="420">
+                <TextBlock Text="▦" FontSize="40" Foreground="#3A485B"
+                           HorizontalAlignment="Center" Margin="0,0,0,10"/>
+                <TextBlock x:Name="EmptyStateTitle" Text="Votre bibliothèque est vide"
+                           FontSize="17" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                <TextBlock x:Name="EmptyStateDescription"
+                           Text="Cliquez sur « Importer des EPUB » en haut à droite pour ajouter des livres. Les fichiers sont copiés dans le dossier de la bibliothèque, jamais déplacés ni modifiés."
+                           Foreground="{StaticResource MutedBrush}" FontSize="12" TextAlignment="Center"
+                           TextWrapping="Wrap" Margin="0,8,0,0"/>
+            </StackPanel>
+
             <Border Grid.Row="3" BorderBrush="#252B35" BorderThickness="0,1,0,0" Padding="0,13,0,0">
                 <DockPanel>
                     <TextBlock x:Name="LibraryPathText" Foreground="{StaticResource MutedBrush}" FontSize="10"

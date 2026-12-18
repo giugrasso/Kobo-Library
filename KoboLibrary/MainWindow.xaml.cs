@@ -159,7 +159,36 @@ public partial class MainWindow : Window
             _ => query.OrderBy(b => b.Title)
         };
 
-        BooksItems.ItemsSource = query.ToList();
+        var results = query.ToList();
+        BooksItems.ItemsSource = results;
         BookCountText.Text = $"VOTRE COLLECTION  ·  {_books.Count} LIVRE(S)";
+        UpdateEmptyState(results.Count, search);
+    }
+
+    /// <summary>Affiche un message d'aide quand aucun livre n'est visible.</summary>
+    private void UpdateEmptyState(int visibleCount, string? search)
+    {
+        if (visibleCount > 0)
+        {
+            EmptyStatePanel.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        if (_books.Count == 0)
+        {
+            EmptyStateTitle.Text = "Votre bibliothèque est vide";
+            EmptyStateDescription.Text =
+                "Cliquez sur « Importer des EPUB » en haut à droite pour ajouter des livres. " +
+                "Les fichiers sont copiés dans le dossier de la bibliothèque, jamais déplacés ni modifiés.";
+        }
+        else
+        {
+            EmptyStateTitle.Text = "Aucun résultat";
+            EmptyStateDescription.Text = string.IsNullOrWhiteSpace(search)
+                ? "Aucun livre ne correspond aux critères affichés."
+                : $"Aucun livre ne correspond à « {search} ».";
+        }
+
+        EmptyStatePanel.Visibility = Visibility.Visible;
     }
 }
