@@ -115,7 +115,7 @@ public partial class MainWindow : Window
                         : metadata.Title!,
                     Author = metadata.Authors.Count > 0
                         ? string.Join(", ", metadata.Authors)
-                        : "Métadonnées à identifier",
+                        : Book.PlaceholderAuthor,
                     Series = metadata.Series ?? "",
                     VolumeNumber = metadata.VolumeNumber ?? "",
                     Identifier = metadata.Identifier,
