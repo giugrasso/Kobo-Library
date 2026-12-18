@@ -12,6 +12,10 @@ public sealed class SettingsRepository
     /// <summary>Clé du paramètre « clé API Google Books » (fenêtre Paramètres).</summary>
     public const string GoogleBooksApiKey = "google_books_api_key";
 
+    /// <summary>Clé du paramètre « dossier surveillé » : tout nouveau fichier EPUB
+    /// qui y apparaît est importé automatiquement (import de dossier).</summary>
+    public const string WatchFolder = "watch_folder";
+
     private readonly LibraryDatabase _database;
 
     public SettingsRepository(LibraryDatabase database)

@@ -62,6 +62,25 @@ public class BookRepositoryTests : IDisposable
         Assert.Equal("Description de test", loaded.Description);
         Assert.Equal(book.FilePath, loaded.FilePath);
         Assert.Equal(book.CoverPath, loaded.CoverPath);
+        Assert.Equal("", loaded.Notes); // colonne notes (migration v5) : vide par défaut
+    }
+
+    [Fact]
+    public void NotesPersisteesEtMisesAJour()
+    {
+        var repository = CreateRepository();
+        var book = CreateBook("notes.epub");
+        book.Notes = "À relire — chapitre 12.";
+        repository.Add(book);
+
+        var loaded = Assert.Single(repository.GetAll());
+        Assert.Equal("À relire — chapitre 12.", loaded.Notes);
+
+        loaded.Notes = "Notes corrigées.";
+        Assert.True(repository.Update(loaded));
+
+        var reload = Assert.Single(repository.GetAll());
+        Assert.Equal("Notes corrigées.", reload.Notes);
     }
 
     [Fact]
@@ -214,7 +233,7 @@ public class BookRepositoryTests : IDisposable
         using (var command = connection.CreateCommand())
         {
             command.CommandText = "PRAGMA user_version;";
-            Assert.Equal(4L, (long)command.ExecuteScalar()!);
+            Assert.Equal(5L, (long)command.ExecuteScalar()!);
 
             command.CommandText = "PRAGMA table_info(Books);";
             var colonnes = new List<string>();
@@ -223,6 +242,7 @@ public class BookRepositoryTests : IDisposable
                 colonnes.Add(reader.GetString(1));
             Assert.Contains("isbn", colonnes);
             Assert.Contains("content_hash", colonnes);
+            Assert.Contains("notes", colonnes);
         }
 
         // La base migrée reste utilisable par le dépôt.
@@ -238,7 +258,7 @@ public class BookRepositoryTests : IDisposable
         {
             using var command = connection.CreateCommand();
             command.CommandText = "PRAGMA user_version;";
-            Assert.Equal(4L, (long)command.ExecuteScalar()!);
+            Assert.Equal(5L, (long)command.ExecuteScalar()!);
         }
 
         Assert.True(File.Exists(DatabasePath));
