@@ -44,12 +44,15 @@ public partial class MetadataSearchWindow : Window
             var result = await _searchService.SearchAsync(query);
             ResultsList.ItemsSource = result.Matches;
 
-            StatusText.Text = result.Matches.Count > 0
-                ? $"{result.Matches.Count} résultat(s) — sélectionne-le puis clique « Appliquer »."
-                : "Aucun résultat trouvé.";
+            // Bilan ligne par ligne : ce que chaque fournisseur a réellement
+            // renvoyé (résultats ou erreur), pas seulement un compte global.
+            var lines = result.PerProvider.Select(status => status.Error is null
+                ? $"✓ {status.ProviderName} : {status.MatchCount} résultat(s)"
+                : $"⚠ {status.ProviderName} : {status.Error}");
 
-            if (result.Errors.Count > 0)
-                StatusText.Text += "\n" + string.Join("\n", result.Errors.Select(error => "⚠ " + error));
+            StatusText.Text = result.Matches.Count > 0
+                ? $"{result.Matches.Count} résultat(s) — sélectionne-le puis clique « Appliquer ».\n{string.Join("\n", lines)}"
+                : $"Aucun résultat.\n{string.Join("\n", lines)}";
         }
         catch (Exception ex)
         {

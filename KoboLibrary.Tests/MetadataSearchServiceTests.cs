@@ -94,4 +94,41 @@ public class MetadataSearchServiceTests
         var erreur = Assert.Single(result.Errors);
         Assert.Contains("délai", erreur, StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public async Task SearchAsync_BilanParFournisseurAvecComptesEtErreurs()
+    {
+        var service = new MetadataSearchService(
+        [
+            new FakeProvider("Bon fournisseur", _ => Task.FromResult<IReadOnlyList<MetadataMatch>>(
+                [Match("Bon fournisseur", "Livre A"), Match("Bon fournisseur", "Livre B")])),
+            new FakeProvider("Mauvais fournisseur", _ => throw new HttpRequestException("erreur réseau"))
+        ]);
+
+        var result = await service.SearchAsync("dune");
+
+        Assert.Equal(2, result.PerProvider.Count);
+
+        var bon = result.PerProvider.Single(status => status.ProviderName == "Bon fournisseur");
+        Assert.Equal(2, bon.MatchCount);
+        Assert.Null(bon.Error);
+
+        var mauvais = result.PerProvider.Single(status => status.ProviderName == "Mauvais fournisseur");
+        Assert.Equal(0, mauvais.MatchCount);
+        Assert.Equal("erreur réseau", mauvais.Error);
+    }
+
+    [Fact]
+    public async Task SearchAsync_FournisseurSansResultatEstCompteAZero()
+    {
+        var service = new MetadataSearchService(
+            [new FakeProvider("Fourmi", _ => Task.FromResult<IReadOnlyList<MetadataMatch>>([]))]);
+
+        var result = await service.SearchAsync("titre inexistant");
+
+        var statut = Assert.Single(result.PerProvider);
+        Assert.Equal(0, statut.MatchCount);
+        Assert.Null(statut.Error);
+        Assert.Empty(result.Errors);
+    }
 }
