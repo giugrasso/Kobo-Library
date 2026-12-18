@@ -82,6 +82,12 @@ désactiver le nullable pour les faire disparaître.
 - `Border` n'a pas d'événement `MouseDoubleClick` (ce n'est pas un Control) :
   la vignette livre détecte le double-clic via `PreviewMouseLeftButtonDown`
   + `e.ClickCount == 2`.
+- Un `Style` **explicite** dont le `TargetType` ne correspond pas à l'élément
+  qui le applique fait lever `InvalidOperationException` au moment de
+  l'application — la fenêtre plante à sa construction (vérifié : crash
+  « Modifier… » de la barre groupée, `BulkEditWindow` avec un style
+  `TargetType="TextBlock"` posé sur des `CheckBox`). Toujours vérifier le
+  `TargetType` d'un `Style` référencé via `StaticResource`.
 - Les couvertures sont chargées via flux (`CoverPathToImageConverter.TryLoad`,
   `BitmapImage` figé + cache statique) et jamais par URI : les vrais noms de
   fichiers contiennent accents, apostrophes et crochets qui cassent la

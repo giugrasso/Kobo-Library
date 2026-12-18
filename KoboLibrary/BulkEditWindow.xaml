@@ -5,7 +5,10 @@
         Background="{StaticResource BackgroundBrush}" Foreground="{StaticResource TextBrush}"
         WindowStartupLocation="CenterOwner">
     <Window.Resources>
-        <Style x:Key="FieldLabel" TargetType="TextBlock">
+        <!-- Un Style explicite dont le TargetType ne correspond pas à l'élément
+             fait lever une exception à WPF (crash à l'ouverture) : ce style ne
+             cible que des CheckBox, d'où son TargetType. -->
+        <Style x:Key="FieldCheck" TargetType="CheckBox">
             <Setter Property="Foreground" Value="{StaticResource MutedBrush}"/>
             <Setter Property="FontSize" Value="11"/>
             <Setter Property="FontWeight" Value="Bold"/>
@@ -43,7 +46,7 @@
                         <ColumnDefinition Width="150"/>
                         <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
-                    <CheckBox x:Name="AuthorCheck" Content="Auteur" Style="{StaticResource FieldLabel}"/>
+                    <CheckBox x:Name="AuthorCheck" Content="Auteur" Style="{StaticResource FieldCheck}"/>
                     <TextBox x:Name="AuthorBox" Grid.Column="1" Style="{StaticResource FieldInput}"
                              ToolTip="Vide + coché : remet « Métadonnées à identifier »"/>
                 </Grid>
@@ -53,7 +56,7 @@
                         <ColumnDefinition Width="150"/>
                         <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
-                    <CheckBox x:Name="SeriesCheck" Content="Série" Style="{StaticResource FieldLabel}"/>
+                    <CheckBox x:Name="SeriesCheck" Content="Série" Style="{StaticResource FieldCheck}"/>
                     <TextBox x:Name="SeriesBox" Grid.Column="1" Style="{StaticResource FieldInput}"/>
                 </Grid>
 
@@ -62,7 +65,7 @@
                         <ColumnDefinition Width="150"/>
                         <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
-                    <CheckBox x:Name="VolumeCheck" Content="Tome" Style="{StaticResource FieldLabel}"/>
+                    <CheckBox x:Name="VolumeCheck" Content="Tome" Style="{StaticResource FieldCheck}"/>
                     <TextBox x:Name="VolumeBox" Grid.Column="1" Style="{StaticResource FieldInput}"/>
                 </Grid>
 
@@ -71,7 +74,7 @@
                         <ColumnDefinition Width="150"/>
                         <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
-                    <CheckBox x:Name="LanguageCheck" Content="Langue" Style="{StaticResource FieldLabel}"/>
+                    <CheckBox x:Name="LanguageCheck" Content="Langue" Style="{StaticResource FieldCheck}"/>
                     <TextBox x:Name="LanguageBox" Grid.Column="1" Style="{StaticResource FieldInput}"
                              ToolTip="Ex. : fr, en…"/>
                 </Grid>
@@ -81,7 +84,7 @@
                         <ColumnDefinition Width="150"/>
                         <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
-                    <CheckBox x:Name="PublisherCheck" Content="Éditeur" Style="{StaticResource FieldLabel}"/>
+                    <CheckBox x:Name="PublisherCheck" Content="Éditeur" Style="{StaticResource FieldCheck}"/>
                     <TextBox x:Name="PublisherBox" Grid.Column="1" Style="{StaticResource FieldInput}"/>
                 </Grid>
 
@@ -90,7 +93,7 @@
                         <ColumnDefinition Width="150"/>
                         <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
-                    <CheckBox x:Name="PublishedDateCheck" Content="Date de publication" Style="{StaticResource FieldLabel}"/>
+                    <CheckBox x:Name="PublishedDateCheck" Content="Date de publication" Style="{StaticResource FieldCheck}"/>
                     <TextBox x:Name="PublishedDateBox" Grid.Column="1" Style="{StaticResource FieldInput}"
                              ToolTip="Format libre, ex. : 2024-05-01"/>
                 </Grid>
