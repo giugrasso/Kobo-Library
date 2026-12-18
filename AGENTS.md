@@ -7,11 +7,15 @@ non testée sur une vraie Clara BW ne doit pas être présentée comme disponibl
 ## État réel du dépôt (vérifié)
 
 - Solution mono-projet applicatif : `KoboLibrary/KoboLibrary.csproj`,
-  `net8.0-windows`, `WinExe`, `UseWPF`, nullable activé. Ne pas migrer vers
+  `net10.0-windows`, `WinExe`, `UseWPF`, nullable activé. Ne pas migrer vers
   WinUI/MAUI/Avalonia ou une app web sans demande explicite.
-- Seul le SDK .NET 10 est installé sur ce poste ; il compile la cible
-  `net8.0-windows` sans problème (build vérifié, 0 erreur/avertissement) et
-  le runtime Desktop 8 est présent pour exécuter les tests.
+- Seul le SDK .NET 10 est installé sur ce poste (10.0.405) ; il compile la
+  cible `net10.0-windows` sans problème (build vérifié, 0
+  erreur/avertissement) et fournit le runtime Desktop 10 pour les tests.
+  `Microsoft.Data.Sqlite` 10.0.16 tire `SQLitePCLRaw` 2.1.14 — corrige
+  CVE-2025-6965 (SQLite < 3.50.2, `SQLitePCLRaw.lib.e_sqlite3` ≤ 2.1.11) ;
+  ne pas redescendre sous Microsoft.Data.Sqlite 10.x sans revérifier
+  (`dotnet list package --vulnerable --include-transitive`).
 - Projet de tests `KoboLibrary.Tests` (xunit) : couvre `EpubService` et
   `LibraryService` avec des EPUB fabriqués en mémoire (`EpubBuilder`), aucune
   fixture binaire. Pas de CI, pas de `opencode.json`.

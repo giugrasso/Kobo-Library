@@ -1,11 +1,11 @@
 # KoboLibrary — prototype 0.1
 
-Application Windows WPF en .NET 8. Interface sombre inspirée des bibliothèques de jeux vidéo.
+Application Windows WPF en .NET 10 (LTS). Interface sombre inspirée des bibliothèques de jeux vidéo.
 
 ## Prérequis
 - Windows 10/11
-- SDK .NET 8 ou supérieur (le SDK .NET 10 compile la cible `net8.0-windows`)
-- Visual Studio 2022 avec la charge de travail « Développement Desktop .NET », ou VS Code
+- SDK .NET 10 ou supérieur (cible `net10.0-windows`)
+- Visual Studio 2022 (17.14+) avec la charge de travail « Développement Desktop .NET », ou VS Code
 
 ## Lancer
 1. Ouvrir `KoboLibrary.sln` dans Visual Studio.
