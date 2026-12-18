@@ -28,7 +28,9 @@ non testée sur une vraie Clara BW ne doit pas être présentée comme disponibl
   `IMetadataProvider`, parsing en méthodes `static` pures testables sans
   réseau, `MetadataSearchService` qui fusionne les résultats et isole les
   erreurs par fournisseur ; `MetadataSearchWindow` renvoie un
-  `MetadataMatch` à `BookDetailWindow` qui remplit ses champs),
+  `MetadataMatch` à `BookDetailWindow` qui remplit ses champs. Google
+  Books accepte une clé API optionnelle — variable d'environnement
+  `KOBO_LIBRARY_GOOGLE_BOOKS_API_KEY`, procédure dans le README),
   `Data/LibraryDatabase.cs` + `Data/BookRepository.cs` (SQLite via
   `Microsoft.Data.Sqlite`), `BookDetailWindow` (fiche ouvrage) et
   `Converters/CoverPathToImageConverter.cs`. Ne pas inventer de couches
@@ -87,6 +89,13 @@ désactiver le nullable pour les faire disparaître.
 - `Assert.Throws<JsonException>` d xUnit exige une correspondance EXACTE du
   type : `JsonDocument.Parse` lève `JsonReaderException` (sous-classe).
   Utiliser `Assert.ThrowsAny<JsonException>` pour les erreurs de parsing.
+- Google Books bridde l'accès **anonyme** (429 « quota épuisé », souvent
+  dès la première requête ; le quota anonyme vaut parfois 0). Ne pas
+  réessayer en boucle ni scraper : la clé API personnelle gratuite
+  (`KOBO_LIBRARY_GOOGLE_BOOKS_API_KEY`) est la voie officielle. Les codes
+  HTTP sont traduits en français par `GoogleBooksProvider.DescribeHttpError`
+  (pur, testé) — ne pas revenir à `EnsureSuccessStatusCode` (message brut
+  anglais à l'écran).
 
 ## Règles projet non négociables
 
@@ -109,6 +118,6 @@ désactiver le nullable pour les faire disparaître.
 ouvrage + édition des métadonnées, schéma SQLite v2 avec colonne `isbn`),
 4 (vue regroupée par auteur/série, `BookQuery` + `BookGroup`) et 5
 (fournisseurs de métadonnées Google Books + Open Library, couche
-`Services/Metadata`, 66 tests) terminées. Voir « Prochaines étapes » du
+`Services/Metadata`, 72 tests) terminées. Voir « Prochaines étapes » du
 `README.md` : téléchargement de la couverture fournisseur → Kobo. Ne pas
 traiter ces étapes comme déjà faites.

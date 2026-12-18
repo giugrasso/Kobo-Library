@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 using KoboLibrary.Services.Metadata;
 using Xunit;
@@ -95,5 +96,61 @@ public class GoogleBooksProviderTests
         var url = GoogleBooksProvider.BuildSearchUrl("Dune Herbert");
 
         Assert.Contains("q=Dune%20Herbert", url);
+    }
+
+    [Fact]
+    public void BuildSearchUrl_AvecCleApiAjouteLeParametreKey()
+    {
+        var url = GoogleBooksProvider.BuildSearchUrl("Dune", "AIzaSyTest123");
+
+        Assert.Contains("&key=AIzaSyTest123", url);
+    }
+
+    [Fact]
+    public void BuildSearchUrl_SansCleApiNeContientPasKey()
+    {
+        var url = GoogleBooksProvider.BuildSearchUrl("Dune");
+
+        Assert.DoesNotContain("key=", url);
+    }
+
+    // ---- Messages d'erreur HTTP (quota anonyme de Google Books = 429) ----
+
+    [Fact]
+    public void DescribeHttpError_429MentionneLeQuotaEtLeDelai()
+    {
+        var message = GoogleBooksProvider.DescribeHttpError((HttpStatusCode)429, retryAfterSeconds: 90);
+
+        Assert.Contains("429", message);
+        Assert.Contains("quota", message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("90", message);
+        Assert.Contains("clé API", message);
+    }
+
+    [Fact]
+    public void DescribeHttpError_429SansDelaiResteExplicite()
+    {
+        var message = GoogleBooksProvider.DescribeHttpError((HttpStatusCode)429);
+
+        Assert.Contains("429", message);
+        Assert.Contains("clé API", message);
+        Assert.DoesNotContain("seconde", message);
+    }
+
+    [Fact]
+    public void DescribeHttpError_403MentionneLaCleApi()
+    {
+        var message = GoogleBooksProvider.DescribeHttpError(HttpStatusCode.Forbidden);
+
+        Assert.Contains("403", message);
+        Assert.Contains("clé API", message);
+    }
+
+    [Fact]
+    public void DescribeHttpError_AutreCodeMentionneLeCode()
+    {
+        var message = GoogleBooksProvider.DescribeHttpError(HttpStatusCode.ServiceUnavailable);
+
+        Assert.Contains("503", message);
     }
 }

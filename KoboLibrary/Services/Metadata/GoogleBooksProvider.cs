@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http;
 using System.Text.Json;
 using KoboLibrary.Models;
@@ -5,38 +6,99 @@ using KoboLibrary.Models;
 namespace KoboLibrary.Services.Metadata;
 
 /// <summary>
-/// API Google Books (officielle, sans clé pour un usage personnel — quota
-/// quotidien par adresse IP). Règle projet : seul le titre ou l'ISBN est
-/// envoyé en texte de recherche, jamais le fichier EPUB.
+/// API Google Books (officielle). L'accès anonyme est aujourd'hui très bridé
+/// par Google (429 « quota épuisé », souvent dès la première requête) : une
+/// clé API personnelle gratuite (Google Cloud Console → Books API) lève cette
+/// limite. Elle est optionnelle, lue dans la variable d'environnement
+/// <see cref="ApiKeyEnvironmentVariable"/> ou passée au constructeur.
+/// Règle projet : seul le titre ou l'ISBN est envoyé en texte de recherche,
+/// jamais le fichier EPUB ; la clé n'est envoyée qu'à googleapis.com.
 /// </summary>
 public sealed class GoogleBooksProvider : IMetadataProvider
 {
     public const string ProviderName = "Google Books";
+
+    /// <summary>Variable d'environnement optionnelle contenant la clé API Google Books.</summary>
+    public const string ApiKeyEnvironmentVariable = "KOBO_LIBRARY_GOOGLE_BOOKS_API_KEY";
+
     private const string Endpoint = "https://www.googleapis.com/books/v1/volumes";
 
     // Client statique partagé (pas d'épuisement de sockets), délai de 15 s.
     private static readonly HttpClient Http = MetadataJson.CreateHttp();
 
+    private readonly string? _apiKey;
+
+    public GoogleBooksProvider()
+        : this(Environment.GetEnvironmentVariable(ApiKeyEnvironmentVariable))
+    {
+    }
+
+    public GoogleBooksProvider(string? apiKey) =>
+        _apiKey = string.IsNullOrWhiteSpace(apiKey) ? null : apiKey.Trim();
+
+    /// <summary>Indique si une clé API est configurée (affiché dans l'interface).</summary>
+    public bool HasApiKey => _apiKey is not null;
+
     public string Name => ProviderName;
 
     public async Task<IReadOnlyList<MetadataMatch>> SearchAsync(string query, CancellationToken cancellationToken = default)
     {
-        var url = BuildSearchUrl(query);
+        var url = BuildSearchUrl(query, _apiKey);
         using var response = await Http.GetAsync(url, cancellationToken);
-        response.EnsureSuccessStatusCode();
+
+        if (!response.IsSuccessStatusCode)
+            throw new HttpRequestException(DescribeHttpError(response.StatusCode, ReadRetryAfterSeconds(response)));
 
         var json = await response.Content.ReadAsStringAsync(cancellationToken);
         return ParseSearchResults(json);
     }
 
-    /// <summary>Construit l'URL de recherche ; une requête « ISBN-like » devient « isbn:… ».</summary>
-    public static string BuildSearchUrl(string query)
+    /// <summary>
+    /// Construit l'URL de recherche ; une requête « ISBN-like » devient « isbn:… ».
+    /// La clé API (si fournie) est ajoutée en paramètre « key ».
+    /// </summary>
+    public static string BuildSearchUrl(string query, string? apiKey = null)
     {
         var term = MetadataQuery.IsIsbnLike(query)
             ? $"isbn:{MetadataQuery.CompactIsbn(query)}"
             : query.Trim();
 
-        return $"{Endpoint}?q={Uri.EscapeDataString(term)}&maxResults=20";
+        var url = $"{Endpoint}?q={Uri.EscapeDataString(term)}&maxResults=20";
+        if (!string.IsNullOrWhiteSpace(apiKey))
+            url += $"&key={Uri.EscapeDataString(apiKey!)}";
+        return url;
+    }
+
+    /// <summary>
+    /// Message d'erreur français pour les codes HTTP des fournisseurs.
+    /// Fonction pure, testable sans réseau. Le 429 Google Books (quota anonyme
+    /// épuisé) renvoie vers la clé API personnelle ; le délai « Retry-After »
+    /// annoncé par le serveur est mentionné quand il existe.
+    /// </summary>
+    public static string DescribeHttpError(HttpStatusCode statusCode, int? retryAfterSeconds = null)
+    {
+        if ((int)statusCode == 429)
+        {
+            var retry = retryAfterSeconds is > 0
+                ? $" Réessaie dans {retryAfterSeconds} seconde(s)."
+                : "";
+            return $"Trop de requêtes (429) : quota Google Books épuisé.{retry} " +
+                   "Une clé API personnelle gratuite lève cette limite (voir README).";
+        }
+
+        if (statusCode == HttpStatusCode.Forbidden)
+            return "Accès refusé (403) : vérifie la clé API Google Books configurée.";
+
+        if (statusCode == HttpStatusCode.BadRequest)
+            return "Requête refusée (400) : clé API invalide ou recherche mal formée.";
+
+        return $"Erreur HTTP {(int)statusCode}.";
+    }
+
+    private static int? ReadRetryAfterSeconds(HttpResponseMessage response)
+    {
+        var delta = response.Headers.RetryAfter?.Delta;
+        return delta is null ? null : (int)Math.Ceiling(delta.Value.TotalSeconds);
     }
 
     /// <summary>Parse la réponse de l'API (« items[].volumeInfo »). Fonction pure, testable sans réseau.</summary>
