@@ -28,10 +28,10 @@ public sealed class BookRepository
         command.CommandText = """
             INSERT INTO Books (file_path, title, author, series, volume_number, isbn, identifier,
                                language, publisher, published_date, description, cover_path,
-                               date_added, date_modified)
+                               content_hash, date_added, date_modified)
             VALUES ($filePath, $title, $author, $series, $volumeNumber, $isbn, $identifier,
                     $language, $publisher, $publishedDate, $description, $coverPath,
-                    $dateAdded, $dateModified);
+                    $contentHash, $dateAdded, $dateModified);
             SELECT last_insert_rowid();
             """;
         command.Parameters.AddWithValue("$filePath", book.FilePath);
@@ -46,6 +46,7 @@ public sealed class BookRepository
         command.Parameters.AddWithValue("$publishedDate", (object?)book.PublishedDate ?? DBNull.Value);
         command.Parameters.AddWithValue("$description", (object?)book.Description ?? DBNull.Value);
         command.Parameters.AddWithValue("$coverPath", (object?)book.CoverPath ?? DBNull.Value);
+        command.Parameters.AddWithValue("$contentHash", (object?)book.ContentHash ?? DBNull.Value);
         command.Parameters.AddWithValue("$dateAdded", now);
         command.Parameters.AddWithValue("$dateModified", now);
 
@@ -61,7 +62,7 @@ public sealed class BookRepository
         using var command = connection.CreateCommand();
         command.CommandText = """
             SELECT id, file_path, title, author, series, volume_number, isbn, identifier,
-                   language, publisher, published_date, description, cover_path, date_added
+                   language, publisher, published_date, description, cover_path, content_hash, date_added
             FROM Books
             ORDER BY date_added, id;
             """;
@@ -79,7 +80,7 @@ public sealed class BookRepository
         using var command = connection.CreateCommand();
         command.CommandText = """
             SELECT id, file_path, title, author, series, volume_number, isbn, identifier,
-                   language, publisher, published_date, description, cover_path, date_added
+                   language, publisher, published_date, description, cover_path, content_hash, date_added
             FROM Books
             WHERE file_path = $filePath;
             """;
@@ -118,8 +119,26 @@ public sealed class BookRepository
         PublishedDate = reader.IsDBNull(10) ? null : reader.GetString(10),
         Description = reader.IsDBNull(11) ? null : reader.GetString(11),
         CoverPath = reader.IsDBNull(12) ? "" : reader.GetString(12),
-        DateAdded = DateTime.Parse(reader.GetString(13), null, System.Globalization.DateTimeStyles.RoundtripKind)
+        ContentHash = reader.IsDBNull(13) ? null : reader.GetString(13),
+        DateAdded = DateTime.Parse(reader.GetString(14), null, System.Globalization.DateTimeStyles.RoundtripKind)
     };
+
+    /// <summary>
+    /// Renseigne l'empreinte SHA-256 d'un ouvrage (migration paresseuse des
+    /// livres importés avant la v4, qui n'avaient pas d'empreinte). Retourne
+    /// false si l'ouvrage n'existe plus en base.
+    /// </summary>
+    public bool SetContentHash(long id, string contentHash)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(contentHash);
+
+        using var connection = _database.CreateConnection();
+        using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE Books SET content_hash = $contentHash WHERE id = $id;";
+        command.Parameters.AddWithValue("$id", id);
+        command.Parameters.AddWithValue("$contentHash", contentHash);
+        return command.ExecuteNonQuery() > 0;
+    }
 
     /// <summary>
     /// Met à jour les champs éditables de la fiche ouvrage (le chemin du fichier

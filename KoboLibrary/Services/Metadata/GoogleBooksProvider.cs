@@ -132,6 +132,7 @@ public sealed class GoogleBooksProvider : IMetadataProvider
             if (!item.TryGetProperty("volumeInfo", out var volumeInfo))
                 continue;
 
+            var (volumeNumber, seriesId) = ReadSeriesInfo(volumeInfo);
             matches.Add(new MetadataMatch
             {
                 Provider = ProviderName,
@@ -142,7 +143,9 @@ public sealed class GoogleBooksProvider : IMetadataProvider
                 Description = MetadataJson.ReadString(volumeInfo, "description"),
                 Language = MetadataJson.ReadString(volumeInfo, "language"),
                 Isbn = ReadIsbn(volumeInfo),
-                CoverImageUrl = ReadCoverUrl(volumeInfo)
+                CoverImageUrl = ReadCoverUrl(volumeInfo),
+                VolumeNumber = volumeNumber,
+                SeriesId = seriesId
             });
         }
 
@@ -164,6 +167,93 @@ public sealed class GoogleBooksProvider : IMetadataProvider
             var url = MetadataJson.ReadString(imageLinks, key);
             if (url is not null)
                 return MetadataJson.UpgradeToHttps(url);
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Numéro de tome et identifiant de série annoncés par « seriesInfo ».
+    /// Le tome préfère « bookDisplayNumber » (destiné à l'affichage) à
+    /// l'ordre numérique ; l'identifiant de série est celui du premier
+    /// élément de « volumeSeries ». Fonction pure.
+    /// </summary>
+    private static (string? VolumeNumber, string? SeriesId) ReadSeriesInfo(JsonElement volumeInfo)
+    {
+        if (!volumeInfo.TryGetProperty("seriesInfo", out var seriesInfo)
+            || seriesInfo.ValueKind != JsonValueKind.Object)
+            return (null, null);
+
+        var displayNumber = MetadataJson.ReadString(seriesInfo, "bookDisplayNumber");
+        string? seriesId = null;
+        long? orderNumber = null;
+
+        if (seriesInfo.TryGetProperty("volumeSeries", out var volumeSeries)
+            && volumeSeries.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var entry in volumeSeries.EnumerateArray())
+            {
+                if (entry.ValueKind != JsonValueKind.Object)
+                    continue;
+
+                seriesId ??= MetadataJson.ReadString(entry, "seriesId");
+                if (orderNumber is null
+                    && entry.TryGetProperty("orderNumber", out var order)
+                    && order.ValueKind == JsonValueKind.Number)
+                    orderNumber = order.GetInt64();
+            }
+        }
+
+        var volumeNumber = displayNumber ?? orderNumber?.ToString();
+        return (volumeNumber, seriesId);
+    }
+
+    /// <summary>
+    /// Récupère le titre d'une série Google Books depuis son identifiant
+    /// (« seriesInfo.volumeSeries[].seriesId »), via l'API officielle
+    /// books/v1/series/{id}. Seule la clé API est envoyée — jamais de fichier.
+    /// Retourne null si la réponse ne contient pas de titre.
+    /// </summary>
+    public async Task<string?> GetSeriesTitleAsync(string seriesId, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(seriesId);
+
+        var url = $"https://www.googleapis.com/books/v1/series/{Uri.EscapeDataString(seriesId)}";
+        if (_apiKey is not null)
+            url += $"?key={Uri.EscapeDataString(_apiKey)}";
+
+        using var response = await Http.GetAsync(url, cancellationToken);
+        if (!response.IsSuccessStatusCode)
+            throw new HttpRequestException(
+                $"Série introuvable (HTTP {(int)response.StatusCode}) : {DescribeHttpError(response.StatusCode)}");
+
+        var json = await response.Content.ReadAsStringAsync(cancellationToken);
+        return ParseSeriesTitle(json);
+    }
+
+    /// <summary>
+    /// Titre de série depuis la réponse books/v1/series : « title » à la racine,
+    /// au repli dans le premier élément du tableau « series ». Fonction pure.
+    /// </summary>
+    public static string? ParseSeriesTitle(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        var root = document.RootElement;
+
+        var title = MetadataJson.ReadString(root, "title");
+        if (title is not null)
+            return title;
+
+        if (root.TryGetProperty("series", out var series) && series.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var entry in series.EnumerateArray())
+            {
+                if (entry.ValueKind != JsonValueKind.Object)
+                    continue;
+                title = MetadataJson.ReadString(entry, "title");
+                if (title is not null)
+                    return title;
+            }
         }
 
         return null;

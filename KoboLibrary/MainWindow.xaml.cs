@@ -104,14 +104,14 @@ public partial class MainWindow : Window
         {
             try
             {
-                var destination = _library.ImportEpub(file);
-                var metadata = _epub.ReadMetadata(destination);
-                var coverPath = _library.SaveCover(destination, metadata.CoverImage, metadata.CoverMimeType);
+                var imported = _library.ImportEpub(file);
+                var metadata = _epub.ReadMetadata(imported.Path);
+                var coverPath = _library.SaveCover(imported.Path, metadata.CoverImage, metadata.CoverMimeType);
 
                 var book = new Book
                 {
                     Title = string.IsNullOrWhiteSpace(metadata.Title)
-                        ? Path.GetFileNameWithoutExtension(destination)
+                        ? Path.GetFileNameWithoutExtension(imported.Path)
                         : metadata.Title!,
                     Author = metadata.Authors.Count > 0
                         ? string.Join(", ", metadata.Authors)
@@ -123,8 +123,9 @@ public partial class MainWindow : Window
                     Publisher = metadata.Publisher,
                     PublishedDate = metadata.PublishedDate,
                     Description = metadata.Description,
-                    FilePath = destination,
-                    CoverPath = coverPath ?? ""
+                    FilePath = imported.Path,
+                    CoverPath = coverPath ?? "",
+                    ContentHash = imported.ContentHash // détection des ré-importations
                 };
 
                 _library.Books.Add(book); // persistance SQLite

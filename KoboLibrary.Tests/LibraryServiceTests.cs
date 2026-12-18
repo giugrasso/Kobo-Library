@@ -32,11 +32,14 @@ public class LibraryServiceTests : IDisposable
         var source = CreateSourceEpub("roman.epub");
         var service = CreateService();
 
-        var destination = service.ImportEpub(source);
+        var imported = service.ImportEpub(source);
+        var destination = imported.Path;
 
         Assert.Equal(Path.Combine(service.LibraryRoot, "roman.epub"), destination);
         Assert.True(File.Exists(destination));
         Assert.True(File.Exists(source)); // la source est préservée
+        // L'empreinte retournée correspond au contenu du fichier copié.
+        Assert.Equal(LibraryService.ComputeSha256(destination), imported.ContentHash);
     }
 
     [Fact]
@@ -45,9 +48,9 @@ public class LibraryServiceTests : IDisposable
         var source = CreateSourceEpub("doublon.epub", "version 1");
         var service = CreateService();
 
-        var premier = service.ImportEpub(source);
+        var premier = service.ImportEpub(source).Path;
         File.WriteAllText(source, "version 2");
-        var second = service.ImportEpub(source);
+        var second = service.ImportEpub(source).Path;
 
         Assert.Equal(Path.Combine(service.LibraryRoot, "doublon.epub"), premier);
         Assert.Equal(Path.Combine(service.LibraryRoot, "doublon (2).epub"), second);
@@ -62,6 +65,47 @@ public class LibraryServiceTests : IDisposable
         var path = Path.Combine(_tempDirectory, "absent.epub");
 
         Assert.Throws<FileNotFoundException>(() => service.ImportEpub(path));
+    }
+
+    [Fact]
+    public void ImportEpubMemeContenuDejaImporteLeveDuplicateBookException()
+    {
+        var service = CreateService();
+        var source = CreateSourceEpub("roman.epub");
+        var copied = service.ImportEpub(source);
+
+        // Un ouvrage en base avec cette empreinte (flux réel : MainWindow ajoute
+        // le livre après l'import) — le même contenu sous un autre nom est refusé.
+        service.Books.Add(new Book { Title = "Roman déjà là", FilePath = copied.Path, ContentHash = copied.ContentHash });
+
+        var renamed = CreateSourceEpub("autre-nom.epub", File.ReadAllText(source));
+
+        var exception = Assert.Throws<DuplicateBookException>(() => service.ImportEpub(renamed));
+
+        Assert.Equal("Roman déjà là", exception.ExistingBookTitle);
+        Assert.Contains("Roman déjà là", exception.Message);
+        // Rien n'a été copié dans la bibliothèque.
+        Assert.False(File.Exists(Path.Combine(service.LibraryRoot, "autre-nom.epub")));
+    }
+
+    [Fact]
+    public void ImportEpubDoublonDetecteLesLivresImportesAvantLaMigrationV4()
+    {
+        var service = CreateService();
+        var source = CreateSourceEpub("ancienne.epub");
+
+        // Livre pré-migration v4 : ligne en base SANS empreinte, fichier sur disque.
+        service.Books.Add(new Book { Title = "Livre ancien", FilePath = source });
+
+        // Le même contenu, renommé : l'empreinte du livre ancien est calculée
+        // à la volée (backfill) → doublon détecté.
+        var renamed = CreateSourceEpub("copie-renommee.epub", File.ReadAllText(source));
+
+        Assert.Throws<DuplicateBookException>(() => service.ImportEpub(renamed));
+
+        // L'empreinte a été persistée sur le livre existant.
+        var loaded = Assert.Single(service.Books.GetAll());
+        Assert.Equal(LibraryService.ComputeSha256(source), loaded.ContentHash);
     }
 
     [Fact]

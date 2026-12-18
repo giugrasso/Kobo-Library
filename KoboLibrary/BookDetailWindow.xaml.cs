@@ -17,6 +17,7 @@ public partial class BookDetailWindow : Window
     private readonly Book _book;
     private readonly LibraryService _library;
     private readonly MetadataSearchService _metadataSearch;
+    private readonly GoogleBooksProvider _googleBooks;
 
     public BookDetailWindow(Book book, LibraryService library)
     {
@@ -29,7 +30,8 @@ public partial class BookDetailWindow : Window
         var apiKey = GoogleBooksProvider.ResolveApiKey(
             _library.Settings.Get(SettingsRepository.GoogleBooksApiKey),
             Environment.GetEnvironmentVariable(GoogleBooksProvider.ApiKeyEnvironmentVariable));
-        _metadataSearch = new MetadataSearchService([new GoogleBooksProvider(apiKey), new OpenLibraryProvider()]);
+        _googleBooks = new GoogleBooksProvider(apiKey);
+        _metadataSearch = new MetadataSearchService([_googleBooks, new OpenLibraryProvider()]);
 
         Title = $"Fiche ouvrage — {book.Title}";
         HeaderTitle.Text = "Fiche ouvrage";
@@ -95,7 +97,7 @@ public partial class BookDetailWindow : Window
     /// remplit les champs et, le cas échéant, la couverture téléchargée est
     /// appliquée à l'ouvrage (l'utilisateur valide ensuite avec « Enregistrer »).
     /// Règle projet : seul le titre/ISBN est envoyé, jamais le fichier EPUB.</summary>
-    private void SearchMetadataButton_Click(object sender, RoutedEventArgs e)
+    private async void SearchMetadataButton_Click(object sender, RoutedEventArgs e)
     {
         var initialQuery = !string.IsNullOrWhiteSpace(_book.Isbn)
             ? _book.Isbn!
@@ -103,14 +105,16 @@ public partial class BookDetailWindow : Window
 
         var window = new MetadataSearchWindow(initialQuery, _metadataSearch, _library) { Owner = this };
         if (window.ShowDialog() == true && window.SelectedMatch is MetadataMatch match)
-            ApplyMatch(match, window.SelectedCoverPath);
+            await ApplyMatchAsync(match, window.SelectedCoverPath);
     }
 
     /// <summary>Remplit les champs avec les valeurs fournies par le fournisseur.
-    /// Les champs non fournis (série, tome…) ne sont jamais effacés. La
-    /// couverture (si téléchargée pour ce résultat) remplace le chemin de la
-    /// couverture de l'ouvrage — l'ancien fichier reste sur le disque.</summary>
-    private void ApplyMatch(MetadataMatch match, string? coverPath)
+    /// Les champs non fournis ne sont jamais effacés. La couverture (si
+    /// téléchargée pour ce résultat) remplace le chemin de la couverture de
+    /// l'ouvrage — l'ancien fichier reste sur le disque. Le nom de la série,
+    /// quand Google annonce un identifiant de série, est récupéré dans un
+    /// second appel API (best effort : en cas d'échec le champ reste vide).</summary>
+    private async Task ApplyMatchAsync(MetadataMatch match, string? coverPath)
     {
         if (!string.IsNullOrWhiteSpace(match.Title))
             TitleBox.Text = match.Title;
@@ -126,6 +130,31 @@ public partial class BookDetailWindow : Window
             LanguageBox.Text = match.Language;
         if (!string.IsNullOrWhiteSpace(match.Isbn))
             IsbnBox.Text = match.Isbn;
+        if (!string.IsNullOrWhiteSpace(match.VolumeNumber))
+            VolumeBox.Text = match.VolumeNumber;
+
+        // Série : Google annonce parfois un identifiant de série sans le nom.
+        // On ne récupère le titre que si la fiche n'a pas déjà de série.
+        var seriesNote = "";
+        if (string.IsNullOrWhiteSpace(SeriesBox.Text) && match.SeriesId is not null)
+        {
+            try
+            {
+                var seriesTitle = await _googleBooks.GetSeriesTitleAsync(match.SeriesId);
+                if (!string.IsNullOrWhiteSpace(seriesTitle))
+                {
+                    SeriesBox.Text = seriesTitle;
+                }
+                else
+                {
+                    seriesNote = " · nom de série non annoncé par Google";
+                }
+            }
+            catch (Exception ex)
+            {
+                seriesNote = $" · série non récupérée ({ex.Message})";
+            }
+        }
 
         if (coverPath is not null)
         {
@@ -140,7 +169,9 @@ public partial class BookDetailWindow : Window
 
         MetadataStatusText.Text = $"Métadonnées « {match.Provider} » appliquées" +
             (coverPath is not null ? " · couverture mise à jour" : "") +
-            " — vérifie puis enregistre.";
+            seriesNote +
+            " — vérifie puis enregistre. Open Library et la plupart des notices " +
+            "Google ne renseignent ni la série ni le tome : à saisir à la main si besoin.";
     }
 
     private static string? NullIfEmpty(string value)

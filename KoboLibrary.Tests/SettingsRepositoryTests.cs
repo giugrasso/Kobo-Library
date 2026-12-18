@@ -112,7 +112,7 @@ public class SettingsRepositoryTests : IDisposable
         using (var command = connection.CreateCommand())
         {
             command.CommandText = "PRAGMA user_version;";
-            Assert.Equal(3L, (long)command.ExecuteScalar()!);
+            Assert.Equal(4L, (long)command.ExecuteScalar()!);
         }
 
         // La table Books existante est intacte après la migration.

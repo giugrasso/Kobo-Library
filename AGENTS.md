@@ -110,9 +110,13 @@ désactiver le nullable pour les faire disparaître.
   anglais à l'écran).
 - Migrations SQLite : `PRAGMA user_version` + transactions avec rollback
   dans `LibraryDatabase.Migrate` (v1 Books, v2 colonne `isbn`, v3 table
-  `Settings`). Toute nouvelle table passe par une migration incrémentale —
-  ne jamais `ALTER`/`CREATE` hors `Migrate`, et mettre à jour les assertions
-  de version dans `BookRepositoryTests`/`SettingsRepositoryTests`.
+  `Settings`, v4 colonne `content_hash`). Toute nouvelle table passe par une
+  migration incrémentale — ne jamais `ALTER`/`CREATE` hors `Migrate`, et
+  mettre à jour les assertions de version dans
+  `BookRepositoryTests`/`SettingsRepositoryTests`. Chaque bloc de migration
+  doit finir par `SetUserVersion` + `Commit` — un oubli fait rollback au
+  Dispose et la colonne disparaît silencieusement (vérifié : 18 tests en
+  échec pour ce seul oubli).
 
 ## Règles projet non négociables
 
@@ -142,6 +146,12 @@ l'API — jamais devinée ; `CoverDownloader` télécharge et valide ;
 `LibraryService.SaveDownloadedCover` écrit dans Covers avec renommage
 «  (2) » comme l'import ; le bouton « 🖼 Couverture » de
 `MetadataSearchWindow` ne l'applique à l'ouvrage que si le MÊME résultat
-est ensuite « Appliqué »). 100 tests. Voir « Prochaines étapes » du
-`README.md` : synchronisation Kobo. Ne pas traiter cette étape comme déjà
-faite.
+est ensuite « Appliqué »), la détection des doublons à l'import (empreinte
+SHA-256 en base, colonne `content_hash`, migration v4 ;
+`LibraryService.ImportEpub` retourne un `ImportedEpub(Path, ContentHash)` et
+lève `DuplicateBookException` ; les livres pré-v4 ont leur empreinte
+calculée paresseusement au prochain import) et le tome/série Google Books
+(`seriesInfo` → `MetadataMatch.VolumeNumber`/`SeriesId`, nom de série via
+`GetSeriesTitleAsync` au moment d'« Appliquer », best effort). 110 tests.
+Voir « Prochaines étapes » du `README.md` : synchronisation Kobo. Ne pas
+traiter cette étape comme déjà faite.

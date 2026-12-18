@@ -127,7 +127,31 @@ public sealed class LibraryDatabase
             }
         }
 
-        // Étapes futures : if (version < 4) { ... } avec incrémentation de user_version.
+        if (version < 4)
+        {
+            using var transaction = connection.BeginTransaction();
+            try
+            {
+                using var command = connection.CreateCommand();
+                command.Transaction = transaction;
+                // Empreinte SHA-256 du fichier EPUB : détecte les ré-importations
+                // du même contenu (même nom de fichier ou non). Null pour les
+                // livres importés avant cette migration (rempli paresseusement
+                // au prochain import — voir LibraryService.ImportEpub).
+                command.CommandText = "ALTER TABLE Books ADD COLUMN content_hash TEXT;";
+                command.ExecuteNonQuery();
+
+                SetUserVersion(connection, transaction, 4);
+                transaction.Commit();
+            }
+            catch
+            {
+                transaction.Rollback();
+                throw;
+            }
+        }
+
+        // Étapes futures : if (version < 5) { ... } avec incrémentation de user_version.
     }
 
     private static int ReadUserVersion(SqliteConnection connection)

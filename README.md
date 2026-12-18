@@ -45,7 +45,11 @@ même niveau de confidentialité qu'une variable d'environnement Windows.
 ## Fonctionnalités présentes
 - Première fenêtre avec barre latérale, recherche et tri.
 - Import multiple de fichiers EPUB (copie dans `Documents\KoboLibrary`,
-  doublons renommés automatiquement, jamais d'écrasement).
+  doublons renommés automatiquement, jamais d'écrasement). Un EPUB dont le
+  **contenu** (empreinte SHA-256) est déjà dans la bibliothèque est refusé,
+  même sous un autre nom de fichier : message indiquant l'ouvrage concerné.
+  Les livres importés avant cette fonction obtiennent leur empreinte au
+  premier import suivant (migration SQLite v4, transparente).
 - Lecture des métadonnées du fichier OPF : titre, auteurs (multiples,
   dédupliqués), série et numéro de tome (OPF 3 « belongs-to-collection » ou
   métadonnées calibre), langue, éditeur, date, description, identifiant.
@@ -79,6 +83,9 @@ même niveau de confidentialité qu'une variable d'environnement Windows.
   les champs non fournis par le fournisseur ne sont jamais effacés. Un
   fournisseur en panne (réseau, quota, délai) ne bloque pas les résultats
   des autres. Seuls titre/auteur/ISBN sont envoyés — jamais le fichier EPUB.
+  Quand Google annonce une série (« seriesInfo », rare), le tome est
+  renseigné et le nom de la série récupéré dans un second appel API —
+  seulement si la fiche n'a pas déjà de série.
 - Téléchargement de la couverture du fournisseur (« 🖼 Couverture » dans la
   fenêtre de recherche, activé quand le résultat annoncé une URL de
   couverture) : l'image est enregistrée dans `Documents\KoboLibrary\Covers`
@@ -93,7 +100,12 @@ même niveau de confidentialité qu'une variable d'environnement Windows.
 - Les auteurs et séries ne sont pas encore normalisés (texte brut en base),
   et les corrections de la fiche ne sont pas encore réécrites dans une copie
   de l'EPUB (ce sera fait à l'export/transfert).
-- Les fournisseurs de métadonnées ne renvoient pas la série ni le tome.
+- Série et tome : Open Library ne les renseigne jamais ; Google Books ne les
+  annonce que rarement (« seriesInfo »). La saisie manuelle dans la fiche
+  reste la voie normale.
+- La détection de doublon à l'import compare le contenu aux ouvrages présents
+  dans la base : un fichier EPUB laissé sur disque après suppression de son
+  enregistrement peut être ré-importé (un nouveau doublon sera alors créé).
 - Aucun accès à la Kobo ni modification de `KoboReader.sqlite` à ce stade.
 
 ## Prochaines étapes

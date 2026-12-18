@@ -71,6 +71,8 @@ public class GoogleBooksProviderTests
         Assert.Null(minimal.Language);
         Assert.Null(minimal.Isbn);
         Assert.Null(minimal.CoverImageUrl); // pas de « imageLinks »
+        Assert.Null(minimal.VolumeNumber);  // pas de « seriesInfo »
+        Assert.Null(minimal.SeriesId);
     }
 
     [Fact]
@@ -88,6 +90,47 @@ public class GoogleBooksProviderTests
         var match = Assert.Single(GoogleBooksProvider.ParseSearchResults(json));
 
         Assert.Equal("https://books.google.com/l", match.CoverImageUrl);
+    }
+
+    [Fact]
+    public void ParseSearchResults_SerieAnnoncee()
+    {
+        var json = """
+            { "items": [ { "volumeInfo": { "title": "Le Messie de Dune",
+              "seriesInfo": {
+                "bookDisplayNumber": "3",
+                "volumeSeries": [ { "orderNumber": 3, "seriesId": "SER123", "seriesBookType": "ROAD" } ]
+              } } } ] }
+            """;
+
+        var match = Assert.Single(GoogleBooksProvider.ParseSearchResults(json));
+
+        Assert.Equal("3", match.VolumeNumber); // « bookDisplayNumber » (affichage)
+        Assert.Equal("SER123", match.SeriesId);
+    }
+
+    [Fact]
+    public void ParseSearchResults_SerieSansNumeroDAffichageUtiliseLOrdre()
+    {
+        var json = """
+            { "items": [ { "volumeInfo": { "title": "Fondation",
+              "seriesInfo": { "volumeSeries": [ { "orderNumber": 2, "seriesId": "SER456" } ] } } } ] }
+            """;
+
+        var match = Assert.Single(GoogleBooksProvider.ParseSearchResults(json));
+
+        Assert.Equal("2", match.VolumeNumber); // repli sur « orderNumber »
+        Assert.Equal("SER456", match.SeriesId);
+    }
+
+    [Theory]
+    [InlineData("""{"title": "Dune"}""", "Dune")]                       // titre à la racine
+    [InlineData("""{"series": [{"title": "Fondation"}]}""", "Fondation")] // repli tableau « series »
+    [InlineData("""{"kind": "books#series"}""", null)]                   // pas de titre
+    [InlineData("""{"title": "   "}""", null)]                           // titre vide → null
+    public void ParseSeriesTitle_ExtraitLeTitreOuNull(string json, string? expected)
+    {
+        Assert.Equal(expected, GoogleBooksProvider.ParseSeriesTitle(json));
     }
 
     [Fact]

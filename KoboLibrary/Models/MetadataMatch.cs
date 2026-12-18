@@ -2,8 +2,10 @@ namespace KoboLibrary.Models;
 
 /// <summary>
 /// Résultat de recherche chez un fournisseur de métadonnées (Google Books,
-/// Open Library). Ces API ne renvoient que du texte : la série et le tome ne
-/// sont pas fournis — ils restent à saisir/corriger à la main dans la fiche.
+/// Open Library). Google Books annonce parfois le tome et l'identifiant de
+/// série (« seriesInfo », rare) ; le nom de la série se récupère alors via
+/// <c>GoogleBooksProvider.GetSeriesTitleAsync</c>. Open Library ne fournit
+/// ni série ni tome : ils restent à saisir/corriger à la main dans la fiche.
 /// </summary>
 public sealed class MetadataMatch
 {
@@ -25,6 +27,21 @@ public sealed class MetadataMatch
     /// désactivé. L'URL est téléchargée telle quelle (jamais devinée).
     /// </summary>
     public string? CoverImageUrl { get; init; }
+
+    /// <summary>
+    /// Numéro de tome dans la série, tel qu'annoncé par Google Books
+    /// (« seriesInfo.bookDisplayNumber », sinon l'ordre numérique).
+    /// Open Library ne fournit pas le tome. Null si non annoncé.
+    /// </summary>
+    public string? VolumeNumber { get; init; }
+
+    /// <summary>
+    /// Identifiant de série Google (« seriesInfo.volumeSeries[].seriesId »).
+    /// Le nom de la série n'est pas inclus dans la recherche : il se récupère
+    /// via <c>GetSeriesTitleAsync</c>, et seulement si la fiche n'a pas déjà
+    /// de série saisie. Null pour les autres fournisseurs.
+    /// </summary>
+    public string? SeriesId { get; init; }
 
     /// <summary>Auteurs joints par « , » (affichage + champ Auteur de la fiche).</summary>
     public string AuthorsLabel => Authors.Count > 0 ? string.Join(", ", Authors) : "Auteur inconnu";

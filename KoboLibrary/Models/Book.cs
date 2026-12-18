@@ -17,6 +17,12 @@ public sealed class Book
     public string? Description { get; set; }
     public string FilePath { get; set; } = "";
     public string CoverPath { get; set; } = "";
+
+    /// <summary>Empreinte SHA-256 (hexadécimal) du fichier EPUB : détecte les
+    /// ré-importations du même contenu. Null pour les livres importés avant la
+    /// migration v4 (remplie paresseusement au prochain import).</summary>
+    public string? ContentHash { get; set; }
+
     public DateTime DateAdded { get; set; }
 
     public string Initials => string.Join("", Author.Split(' ', StringSplitOptions.RemoveEmptyEntries)

@@ -33,10 +33,33 @@ public sealed class LibraryService
         Settings = new SettingsRepository(database);
     }
 
-    public string ImportEpub(string sourcePath)
+    /// <summary>Résultat d'une importation réussie : chemin du fichier copié et
+    /// empreinte SHA-256 (hexadécimal) du contenu — à persister sur l'ouvrage
+    /// pour détecter les futures ré-importations.</summary>
+    public sealed record ImportedEpub(string Path, string ContentHash);
+
+    /// <summary>
+    /// Copie un EPUB dans la bibliothèque (jamais d'écrasement : renommage
+    /// automatique «  (2) »). Refuse les doublons : si un ouvrage de la base
+    /// a la même empreinte SHA-256 que le fichier source (même contenu, même
+    /// nom ou non), <see cref="DuplicateBookException"/> est levée et rien
+    /// n'est copié.
+    /// </summary>
+    public ImportedEpub ImportEpub(string sourcePath)
     {
         if (!File.Exists(sourcePath))
             throw new FileNotFoundException("Le fichier EPUB est introuvable.", sourcePath);
+
+        var contentHash = ComputeSha256(sourcePath);
+
+        // Les livres importés avant la migration v4 n'ont pas d'empreinte : on
+        // la calcule une fois depuis leur fichier, pour que la détection de
+        // doublon les couvre aussi (une seule passe, puis persistée en base).
+        BackfillMissingContentHashes();
+
+        var duplicate = Books.GetAll().FirstOrDefault(book => book.ContentHash == contentHash);
+        if (duplicate is not null)
+            throw new DuplicateBookException(duplicate.Title);
 
         var destination = Path.Combine(LibraryRoot, Path.GetFileName(sourcePath));
         var name = Path.GetFileNameWithoutExtension(destination);
@@ -50,7 +73,36 @@ public sealed class LibraryService
         }
 
         File.Copy(sourcePath, destination);
-        return destination;
+        return new ImportedEpub(destination, contentHash);
+    }
+
+    /// <summary>Calcule l'empreinte SHA-256 (hexadécimal minuscule) d'un fichier.</summary>
+    public static string ComputeSha256(string filePath)
+    {
+        using var stream = File.OpenRead(filePath);
+        var hash = System.Security.Cryptography.SHA256.HashData(stream);
+        return Convert.ToHexString(hash).ToLowerInvariant();
+    }
+
+    /// <summary>Complète les empreintes manquantes (livres pré-migration v4)
+    /// depuis les fichiers EPUB encore présents sur le disque. Les fichiers introuvables
+    /// sont laissés sans empreinte (ils seront recalculés si le fichier réapparaît).</summary>
+    private void BackfillMissingContentHashes()
+    {
+        foreach (var book in Books.GetAll())
+        {
+            if (book.ContentHash is not null || !File.Exists(book.FilePath))
+                continue;
+
+            try
+            {
+                Books.SetContentHash(book.Id, ComputeSha256(book.FilePath));
+            }
+            catch (IOException)
+            {
+                // Fichier verrouillé ou illisible : on n'empêche pas l'import.
+            }
+        }
     }
 
     /// <summary>

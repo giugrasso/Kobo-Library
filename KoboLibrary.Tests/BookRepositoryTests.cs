@@ -214,7 +214,7 @@ public class BookRepositoryTests : IDisposable
         using (var command = connection.CreateCommand())
         {
             command.CommandText = "PRAGMA user_version;";
-            Assert.Equal(3L, (long)command.ExecuteScalar()!);
+            Assert.Equal(4L, (long)command.ExecuteScalar()!);
 
             command.CommandText = "PRAGMA table_info(Books);";
             var colonnes = new List<string>();
@@ -222,6 +222,7 @@ public class BookRepositoryTests : IDisposable
             while (reader.Read())
                 colonnes.Add(reader.GetString(1));
             Assert.Contains("isbn", colonnes);
+            Assert.Contains("content_hash", colonnes);
         }
 
         // La base migrée reste utilisable par le dépôt.
@@ -237,9 +238,41 @@ public class BookRepositoryTests : IDisposable
         {
             using var command = connection.CreateCommand();
             command.CommandText = "PRAGMA user_version;";
-            Assert.Equal(3L, (long)command.ExecuteScalar()!);
+            Assert.Equal(4L, (long)command.ExecuteScalar()!);
         }
 
         Assert.True(File.Exists(DatabasePath));
+    }
+
+    [Fact]
+    public void ContentHashPersisteEtRelu()
+    {
+        var repository = CreateRepository();
+        var book = CreateBook("empreinte.epub");
+        book.ContentHash = "a1b2c3d4";
+
+        repository.Add(book);
+
+        var loaded = Assert.Single(repository.GetAll());
+        Assert.Equal("a1b2c3d4", loaded.ContentHash);
+
+        // Un livre sans empreinte (importé avant la migration v4) relit null.
+        var sansEmpreinte = CreateBook("sans-empreinte.epub");
+        repository.Add(sansEmpreinte);
+        var reload = Assert.Single(repository.GetAll(), b => b.Id == sansEmpreinte.Id);
+        Assert.Null(reload.ContentHash);
+    }
+
+    [Fact]
+    public void SetContentHashRenseigneLempreinteDUnLivreExistant()
+    {
+        var repository = CreateRepository();
+        var book = repository.Add(CreateBook("a-completer.epub"));
+
+        Assert.True(repository.SetContentHash(book.Id, "ffee00"));
+
+        var loaded = Assert.Single(repository.GetAll());
+        Assert.Equal("ffee00", loaded.ContentHash);
+        Assert.False(repository.SetContentHash(9999, "ffee00"));
     }
 }
