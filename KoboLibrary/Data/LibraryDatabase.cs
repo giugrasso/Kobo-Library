@@ -336,7 +336,62 @@ public sealed class LibraryDatabase
             }
         }
 
-        // Étapes futures : if (version < 9) { ... } avec incrémentation de user_version.
+        if (version < 9)
+        {
+            using var transaction = connection.BeginTransaction();
+            try
+            {
+                using var command = connection.CreateCommand();
+                command.Transaction = transaction;
+                // Préparation de la phase d'écriture (lot A, décembre 2026) :
+                // - journal des écritures dans content (une ligne par colonne
+                //   modifiée : anciennes/nouvelles valeurs, date, version
+                //   DbVersion, identifiant de synchronisation, résultat des
+                //   contrôles) — permet une restauration CIBLÉE des champs
+                //   modifiés par KoboLibrary, sans restaurer toute la base ;
+                // - lots d'écriture (une ligne par opération : identifiant,
+                //   appareil, contrôles d'intégrité avant/après, statut).
+                command.CommandText = """
+                    CREATE TABLE IF NOT EXISTS KoboWriteBatches (
+                        sync_id TEXT PRIMARY KEY,
+                        device_label TEXT NOT NULL DEFAULT '',
+                        db_version INTEGER NOT NULL DEFAULT 0,
+                        started_at TEXT NOT NULL DEFAULT '',
+                        finished_at TEXT NOT NULL DEFAULT '',
+                        status TEXT NOT NULL DEFAULT '',
+                        message TEXT NOT NULL DEFAULT '',
+                        integrity_before TEXT NOT NULL DEFAULT '',
+                        integrity_after TEXT NOT NULL DEFAULT ''
+                    );
+
+                    CREATE TABLE IF NOT EXISTS KoboWriteJournal (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        sync_id TEXT NOT NULL DEFAULT '',
+                        content_id TEXT NOT NULL DEFAULT '',
+                        column_name TEXT NOT NULL DEFAULT '',
+                        old_value TEXT NOT NULL DEFAULT '',
+                        new_value TEXT NOT NULL DEFAULT '',
+                        written_at TEXT NOT NULL DEFAULT '',
+                        db_version INTEGER NOT NULL DEFAULT 0,
+                        check_result TEXT NOT NULL DEFAULT ''
+                    );
+
+                    CREATE INDEX IF NOT EXISTS IX_KoboWriteJournal_Content
+                        ON KoboWriteJournal(content_id);
+                    """;
+                command.ExecuteNonQuery();
+
+                SetUserVersion(connection, transaction, 9);
+                transaction.Commit();
+            }
+            catch
+            {
+                transaction.Rollback();
+                throw;
+            }
+        }
+
+        // Étapes futures : if (version < 10) { ... } avec incrémentation de user_version.
     }
 
     private static int ReadUserVersion(SqliteConnection connection)

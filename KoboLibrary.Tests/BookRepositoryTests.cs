@@ -277,7 +277,7 @@ public class BookRepositoryTests : IDisposable
         using (var command = connection.CreateCommand())
         {
             command.CommandText = "PRAGMA user_version;";
-            Assert.Equal(8L, (long)command.ExecuteScalar()!);
+            Assert.Equal(9L, (long)command.ExecuteScalar()!);
 
             command.CommandText = "PRAGMA table_info(Books);";
             var colonnes = new List<string>();
@@ -306,13 +306,15 @@ public class BookRepositoryTests : IDisposable
         {
             using var command = connection.CreateCommand();
             command.CommandText = "PRAGMA user_version;";
-            Assert.Equal(8L, (long)command.ExecuteScalar()!);
+            Assert.Equal(9L, (long)command.ExecuteScalar()!);
 
             // Migration v7 : tables Kobo créées ; v8 : table des conflits +
             // colonnes de résolution (sync_status, conflict_reason, first_seen_at,
-            // hidden, volume_id).
+            // hidden, volume_id) ; v9 : journal des écritures lot A (lots et
+            // entrées par colonne modifiée).
             command.CommandText = "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN " +
-                "('KoboReadingState', 'KoboAnnotations', 'KoboWords', 'KoboSyncHistory', 'KoboSyncConflicts') ORDER BY name;";
+                "('KoboReadingState', 'KoboAnnotations', 'KoboWords', 'KoboSyncHistory', 'KoboSyncConflicts', " +
+                "'KoboWriteBatches', 'KoboWriteJournal') ORDER BY name;";
             List<string> tables;
             using (var reader = command.ExecuteReader())
             {
@@ -321,7 +323,8 @@ public class BookRepositoryTests : IDisposable
                     tables.Add(reader.GetString(0));
             }
             Assert.Equal(
-                ["KoboAnnotations", "KoboReadingState", "KoboSyncConflicts", "KoboSyncHistory", "KoboWords"],
+                ["KoboAnnotations", "KoboReadingState", "KoboSyncConflicts", "KoboSyncHistory",
+                 "KoboWords", "KoboWriteBatches", "KoboWriteJournal"],
                 tables);
 
             command.CommandText = "PRAGMA table_info(KoboReadingState);";

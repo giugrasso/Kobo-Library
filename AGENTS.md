@@ -51,17 +51,25 @@ non testée sur une vraie Clara BW ne doit pas être présentée comme disponibl
   `KoboSyncWindow` (synchronisation Kobo, lecture seule) et
   `Converters/CoverPathToImageConverter.cs`. Ne pas inventer de couches
   absentes.
-- Module Kobo (`Services/Kobo/`, 14 fichiers) : `KoboDeviceDetector`
+- Module Kobo (`Services/Kobo/`, 16 fichiers) : `KoboDeviceDetector`
   (dossiers amovibles contenant `.kobo\KoboReader.sqlite`),
   `KoboConnectionManager` (ouverture `ReadOnly` + `Pooling=False` ;
   **aucune copie de repli** principal+`-wal`+`-shm` — supprimée, aucune
   garantie de cohérence ; échec d'ouverture = `KoboDeviceAccessException`,
-  opération interrompue),
+  opération interrompue ; `OpenForWrite` réservé au lot A avec
+  `WriteBusyTimeoutSeconds` — **en SECONDES**, équivaut au délai par défaut
+  de Microsoft.Data.Sqlite),
   `KoboDatabaseInspector` (schéma réel : `PRAGMA table_info`, `DbVersion`,
   intégrité, sidecars), `KoboSchemaAdapter` (familles de schéma,
   `Known`/`Incompatible`/`Unknown`), `KoboBackupService` (copie datée via
   `BackupDatabase` + `integrity_check` — seule méthode de snapshot
-  approuvée), `KoboBookMatcher` v2 (identification pure : identifiant Kobo
+  approuvée ; **manifeste sidecar JSON** `<backup>.manifest.json` écrit en
+  dernier et atomiquement : SHA-256, taille, date UTC, DbVersion, résultat
+  d'intégrité ; copie produite dans `.part-…` puis `File.Move` — crash-safe ;
+  `VerifyBackup` exige le manifeste — sans manifeste, pas vérifiée,
+  restauration refusée ; `RestoreVerifiedBackup` re-vérifie puis recopie via
+  `sqlite3_backup` ; ne supprime jamais qu'un fichier qu'il vient de créer),
+  `KoboBookMatcher` v2 (identification pure : identifiant Kobo
   connu jamais relinké, ISBN identique = 100, nom de fichier unique = 90,
   ISBN différents = suggestion « édition différente », titre+auteur =
   suggestion 80 ; seuil d'auto-lien 90 ; `.epub` et `.kepub.epub` des deux
@@ -73,12 +81,27 @@ non testée sur une vraie Clara BW ne doit pas être présentée comme disponibl
   `KoboReadingDataImporter` (lectures défensives colonnes observées
   uniquement, `Hidden`/`VolumeID` préservés, aucun DELETE),
   `KoboSyncService` (orchestration, ne lève jamais, garde de conservation du
-  lien Kobo connu, conflits dans `KoboSyncResult.Conflicts`). L'UI ne fait
-  jamais de SQL sur la base de la liseuse. **Phase lecture seule :
-  `DeviceWritesAllowed` est toujours `false` et
-  `KoboMetadataSynchronizer.Push`/`KoboCoverSynchronizer.Push` lèvent
-  `NotSupportedException`** — n'activer aucune écriture tant que
-  `docs/kobo-rapport-ecriture.md` n'est pas validé par l'utilisateur.
+  lien Kobo connu, conflits dans `KoboSyncResult.Conflicts`),
+  **lot A (préparé, non activé)** : `KoboContentWriter` (`PushMetadata` :
+  liste blanche stricte `Title`/`Attribution`/`Series`/`SeriesNumber`,
+  re-vérification du `ContentID` avec `ContentType='6'` et ISBN cohérent,
+  sauvegarde vérifiée obligatoire, `integrity_check` avant/après, une seule
+  instruction `UPDATE … WHERE ContentID = $id AND ContentType='6'`,
+  lignes modifiées = 1 sinon rollback, ne lève jamais — retourne
+  `KoboWriteOutcome` ; `RestoreColumns` : restauration CIBLÉE des champs
+  modifiés, refus conservateur si la valeur a changé depuis, parcours du
+  journal du plus récent au plus ancien ; `FailBatch` garantit une ligne
+  d'audit même pour un échec avant ouverture du lot) et
+  `KoboWriteJournalRepository` (tables `KoboWriteBatches`/`KoboWriteJournal`,
+  migration v9 ; `StartBatch` idempotent `INSERT OR IGNORE` sur `sync_id` ;
+  commande neuve à chaque appel). L'UI ne fait jamais de SQL sur la base de
+  la liseuse. **Phase lecture seule : `DeviceWritesAllowed` est toujours
+  `false`, `KoboContentWriter` n'est appelé que par les tests (jamais par
+  l'UI) et `KoboMetadataSynchronizer.Push`/`KoboCoverSynchronizer.Push`
+  lèvent `NotSupportedException`** — n'activer aucune écriture tant que
+  `docs/kobo-rapport-lot-a.md` n'est pas validé par l'utilisateur (et tant
+  que les tests sur copie réelle `KoboRealDatabaseWriteTests` n'ont pas été
+  joués — un test ignoré n'est pas un test réussi).
 - Racine de bibliothèque codée en dur dans `LibraryService.LibraryRoot`
   (`Documents\KoboLibrary`), créée au constructeur du service ; le
   constructeur accepte une racine optionnelle (utilisée par les tests).
@@ -166,7 +189,12 @@ désactiver le nullable pour les faire disparaître.
   `kobo_sync_state`/`kobo_device_label`/`kobo_last_sync` + tables
   `KoboReadingState`/`KoboAnnotations`/`KoboWords`/`KoboSyncHistory`, v8
   colonnes de résolution `sync_status`/`conflict_reason`/`first_seen_at` +
-  `hidden`/`volume_id` + table `KoboSyncConflicts`). Toute
+  `hidden`/`volume_id` + table `KoboSyncConflicts`, v9 tables
+  `KoboWriteBatches` (lots d'écriture du lot A : `sync_id` clé primaire,
+  appareil, DbVersion, début/fin, statut, message, intégrité avant/après)
+  et `KoboWriteJournal` (une ligne par colonne modifiée : `content_id`,
+  `column_name`, `old_value`, `new_value`, date, DbVersion, `sync_id`,
+  résultat des contrôles) + index `IX_KoboWriteJournal_Content`). Toute
   nouvelle table ou colonne passe par une migration incrémentale — ne jamais
   `ALTER`/`CREATE` hors `Migrate`, et mettre à jour les assertions de version
   dans `BookRepositoryTests`/`SettingsRepositoryTests`. Chaque bloc de
@@ -261,6 +289,35 @@ désactiver le nullable pour les faire disparaître.
   ReadStatus (lot C) reste interdite tant que d'autres valeurs n'ont pas
   été observées (harnais `kobo-diag`, étude ReadStatus, à rejouer à la
   prochaine connexion de la liseuse).
+- Kobo — `SqliteConnection.DefaultTimeout`/`CommandTimeout` (et donc
+  `KoboConnectionManager.WriteBusyTimeoutSeconds`) s'expriment en
+  **SECONDES** (défaut 30), pas en millisecondes : une valeur en ms (ex.
+  `1000`) fait attendre ~16 minutes au lieu d'1 s (vérifié — blocage observé
+  sur un test de base verrouillée). Toujours raisonner en secondes.
+- Kobo — le dossier de sauvegardes contient désormais un **manifeste
+  sidecar** `<backup>.manifest.json` à côté de chaque sauvegarde vérifiée :
+  tout test qui vérifie le contenu du dossier (`Directory.GetFiles`) doit
+  exclure le manifeste (`KoboBackupService.ManifestPathFor(...)`), sinon il
+  échoue. Une sauvegarde sans manifeste n'est PAS vérifiée (crash possible en
+  cours de création) et `RestoreVerifiedBackup` la refuse.
+- Kobo — `KoboContentWriter.FailBatch` doit laisser une ligne d'audit même
+  pour un échec survenant **avant** l'ouverture du lot (liseuse absente, base
+  verrouillée, ouverture impossible) : il appelle `StartBatch` (idempotent,
+  `INSERT OR IGNORE` sur `sync_id`) avant `CompleteBatch`. Sans cela,
+  `GetRecentBatches()` est vide pour ces échecs et les tests qui attendent un
+  lot « échec » échouent. `StartBatch` ne doit JAMAIS réinitialiser un lot
+  déjà ouvert (d'où `INSERT OR IGNORE`).
+- Tests — `dotnet test --no-build` exécute le DLL applicatif **copié dans la
+  sortie des tests** lors de la dernière build complète : rebâtir
+  uniquement `KoboLibrary.csproj` ne suffit pas, les tests tournent alors sur
+  un DLL périmé (symptôme : un correctif applicatif « ignoré »). Rebâtir le
+  projet de tests (`dotnet build KoboLibrary.Tests\KoboLibrary.Tests.csproj`)
+  ou lancer `dotnet test` sans `--no-build`.
+- Tests — xUnit compte comme « réussi » un test qui **return tôt** (fixture
+  absente) : `KoboRealDatabaseWriteTests` s'achève sur un avertissement et ne
+  vérifie rien quand `Samples/kobo/KoboReader.sqlite` manque. Dans les
+  rapports, ne PAS le compter comme réussi (règle du cahier des charges : « un
+  test ignoré n'est pas un test réussi »).
 - PowerShell : `Get-Content -Raw`/`Set-Content` sans `-Encoding UTF8`
   corrompent les accents des fichiers sources (caractères parasites
   observés dans du texte français). Toujours `-Encoding UTF8` ou passer par
@@ -333,8 +390,26 @@ suppression de la copie de repli principal+`-wal`+`-shm`
 (`KoboDeviceAccessException`), préservation `Hidden`/`VolumeID` des
 annotations (aucun DELETE), étude ReadStatus/couvertures dans le harnais
 `kobo-diag` (hors dépôt, mode `--copier` → `Samples/kobo/`), rapport
-`docs/kobo-rapport-ecriture.md` (lots A/B/C, risques résiduels). 196 tests.
+`docs/kobo-rapport-ecriture.md` (lots A/B/C, risques résiduels). Étape 6 ter
+: préparation du **lot A** (écriture des métadonnées bibliographiques,
+décembre 2026) — migration v9 (tables `KoboWriteBatches`/`KoboWriteJournal`),
+mécanisme `KoboContentWriter` (liste blanche `Title`/`Attribution`/`Series`/
+`SeriesNumber`, re-vérification du `ContentID`, sauvegarde vérifiée
+obligatoire, `integrity_check` avant/après, lignes modifiées = 1 sinon
+rollback, ne lève jamais) avec restauration **ciblée** `RestoreColumns`
+(jamais de restauration globale, refus conservateur si la valeur a changé
+depuis), sauvegardes durcies (manifeste sidecar SHA-256, écriture atomique
+crash-safe, `VerifyBackup`, `RestoreVerifiedBackup`), `OpenForWrite` +
+`WriteBusyTimeoutSeconds` (en secondes), analyse des écritures
+`docs/kobo-analyse-ecritures-content.md`, rapport final
+`docs/kobo-rapport-lot-a.md` (checklist d'activation), harnais `kobo-diag`
+étendu (`StudyWriteAnalysis`, `--copier`). **`DeviceWritesAllowed` reste
+`false` ; `KoboContentWriter` n'est appelé que par les tests.** 226 tests
+(30 ajoutés par le lot A : `KoboWriteTests` 21, `KoboBackupTests` 8,
+`KoboRealDatabaseWriteTests` 1 conditionné à la fixture réelle — non jouée,
+fixture absente, donc NON compté comme réussi).
 Voir « Prochaines étapes » du `README.md` : ne reste que la phase
-d'écriture sur la liseuse — à n'activer qu'après validation du rapport
-`docs/kobo-rapport-ecriture.md` par l'utilisateur (ne pas la traiter comme
-déjà faite).
+d'écriture sur la liseuse — à n'activer qu'après (1) copie réelle de la base
++ tests `KoboRealDatabaseWriteTests` joués, et (2) validation du rapport
+`docs/kobo-rapport-lot-a.md` par l'utilisateur (ne pas traiter comme déjà
+faite).

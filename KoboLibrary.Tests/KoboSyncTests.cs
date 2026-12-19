@@ -231,9 +231,12 @@ public class KoboSyncTests : IDisposable
 
         Assert.False(bad.Success);
         Assert.False(bad.Verified);
-        // La sauvegarde valide antérieure est intacte ; la copie non vérifiée a été retirée.
+        // La sauvegarde valide antérieure est intacte ; la copie non vérifiée a
+        // été retirée. Le manifeste sidecar de la sauvegarde valide est présent.
         Assert.True(File.Exists(good.BackupPath));
-        Assert.Empty(Directory.GetFiles(backupFolder).Except([good.BackupPath!]));
+        Assert.Empty(Directory.GetFiles(backupFolder)
+            .Except([good.BackupPath!, KoboBackupService.ManifestPathFor(good.BackupPath!)]));
+        Assert.True(File.Exists(KoboBackupService.ManifestPathFor(good.BackupPath!)));
     }
 
     // ---- Import des données de lecture ------------------------------------------

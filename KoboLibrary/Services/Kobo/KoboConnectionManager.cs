@@ -8,8 +8,12 @@ namespace KoboLibrary.Services.Kobo;
 /// (phase courante ; les écritures viendront après validation du rapport de
 /// schéma). Règles impératives :
 /// <list type="bullet">
-///   <item><description>Mode=ReadOnly + Pooling=False : aucune écriture, aucune
-///   connexion conservée ouverte entre deux opérations.</description></item>
+///   <item><description>Ouverture lecture seule : Mode=ReadOnly +
+///   Pooling=False — aucune écriture, aucune connexion conservée ouverte
+///   entre deux opérations. <see cref="OpenForWrite"/> (écriture) est réservé
+///   au mécanisme du lot A (<see cref="KoboContentWriter"/>) et n'est jamais
+///   appelé par l'interface tant que la phase d'écriture n'est pas
+///   activée.</description></item>
 ///   <item><description>Chaque opération ouvre sa propre connexion et la referme
 ///   (using) — jamais de connexion portée par un objet métier.</description></item>
 ///   <item><description>Le périphérique est vérifié présent avant l'ouverture ;
@@ -86,6 +90,54 @@ public sealed class KoboConnectionManager
         {
             throw new KoboDeviceAccessException(
                 $"Accès à la base de « {device.DisplayLabel} » impossible (E/S : {ex.Message}). " +
+                "Opération interrompue.", ex);
+        }
+    }
+
+    /// <summary>Délai d'attente EN SECONDES si la base de la liseuse est
+    /// occupée (verrou maintenue par le firmware) lors d'une ouverture en
+    /// écriture : 30 s par défaut (équivaut au délai par défaut de
+    /// Microsoft.Data.Sqlite) — au-delà, l'opération est interrompue
+    /// proprement, jamais d'attente infinie. Réglable pour les tests.
+    /// NB : <c>SqliteConnection.DefaultTimeout</c> s'exprime en SECONDES.</summary>
+    public int WriteBusyTimeoutSeconds { get; set; } = 30;
+
+    /// <summary>Ouvre la base de la liseuse EN ÉCRITURE — réservé au mécanisme
+    /// d'écriture du lot A (<see cref="KoboContentWriter"/>), JAMAIS appelé par
+    /// l'interface tant que la phase d'écriture n'est pas activée après
+    /// validation du rapport (<c>docs/kobo-rapport-ecriture.md</c>). Mêmes
+    /// règles que l'ouverture lecture seule : périphérique vérifié,
+    /// Pooling=False, échec traduit en exception métier (jamais de copie de
+    /// repli).</summary>
+    public SqliteConnection OpenForWrite(KoboDeviceInfo device)
+    {
+        EnsureDevicePresent(device);
+
+        var builder = new SqliteConnectionStringBuilder
+        {
+            DataSource = device.DatabasePath,
+            Mode = SqliteOpenMode.ReadWrite,
+            Pooling = false,
+        };
+
+        try
+        {
+            var connection = new SqliteConnection(builder.ToString());
+            connection.Open();
+            connection.DefaultTimeout = WriteBusyTimeoutSeconds;
+            return connection;
+        }
+        catch (SqliteException ex)
+        {
+            throw new KoboDeviceAccessException(
+                $"Ouverture en écriture de la base de « {device.DisplayLabel} » impossible " +
+                $"({ex.Message}). Opération interrompue ; aucune copie de repli n'est produite.",
+                ex);
+        }
+        catch (IOException ex)
+        {
+            throw new KoboDeviceAccessException(
+                $"Accès en écriture à la base de « {device.DisplayLabel} » impossible (E/S : {ex.Message}). " +
                 "Opération interrompue.", ex);
         }
     }

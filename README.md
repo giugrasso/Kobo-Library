@@ -142,11 +142,17 @@ même niveau de confidentialité qu'une variable d'environnement Windows.
   Un badge ⟳ Kobo (état, périphérique, dernière synchro) s'affiche sur les
   vignettes synchronisées ; la fiche ouvrage expose la section « KOBO »
   (état, progression, dernière lecture, annotations). **Aucune écriture sur
-  la liseuse** tant que le rapport de préparation de la phase d'écriture
-  (`docs/kobo-rapport-ecriture.md`) n'a pas été validé : toute tentative
-  lève `NotSupportedException`. Le schéma réellement observé a été validé sur
-  une Kobo Clara BW (DbVersion 176) : 27 états de lecture importés, base de
-  la liseuse vérifiée inchangée (SHA-256).
+  la liseuse** : la phase d'écriture est préparée (lot A — métadonnées
+  bibliographiques : mécanisme `KoboContentWriter` avec liste blanche de
+  colonnes, journal local des écritures et restauration ciblée, migration
+  v9 ; sauvegardes durcies avec manifeste SHA-256 et vérification) mais
+  n'est appelée que par les tests — `DeviceWritesAllowed` reste `false` et
+  toute tentative côté synchro lève `NotSupportedException`. L'activation
+  attend la validation du rapport final `docs/kobo-rapport-lot-a.md`
+  (préparation : `docs/kobo-rapport-ecriture.md`, analyse des écritures :
+  `docs/kobo-analyse-ecritures-content.md`). Le schéma réellement observé a
+  été validé sur une Kobo Clara BW (DbVersion 176) : 27 états de lecture
+  importés, base de la liseuse vérifiée inchangée (SHA-256).
 
 ## Limites de ce prototype
 - Les auteurs et séries ne sont pas encore normalisés (texte brut en base),
@@ -161,24 +167,32 @@ même niveau de confidentialité qu'une variable d'environnement Windows.
 - Kobo : lecture seule pour l'instant. L'import de la progression, des
   signets, des annotations et des mots fonctionne et a été validé sur une
   Kobo Clara BW réelle (base de la liseuse vérifiée inchangée), mais
-  **aucune écriture** n'est possible tant que le rapport de préparation de
-  la phase d'écriture (`docs/kobo-rapport-ecriture.md`) n'est pas validé.
+  **aucune écriture** n'est possible : le mécanisme du lot A (métadonnées
+  bibliographiques) est testé sur copies synthétiques, bloqué en attende de
+  la validation du rapport `docs/kobo-rapport-lot-a.md` et des tests sur une
+  copie réelle de la base (fixture absente — liseuse non connectée).
   La synchronisation ne couvre que la base `.kobo/KoboReader.sqlite` : ni
   les caches de couvertures, ni l'envoi de livres vers la liseuse.
 - La surveillance d'un dossier ne couvre que son premier niveau (sous-dossiers
   ignorés) ; tout EPUB qui y apparaît est importé, sans filtrage par nom.
 
 ## Prochaines étapes
-1. Faire valider le rapport de préparation de la phase d'écriture Kobo
-   (`docs/kobo-rapport-ecriture.md`, qui prolonge
-   `docs/kobo-rapport-schema.md`) par l'utilisateur, puis — et seulement
-   après — activer la phase d'écriture sur la liseuse, lot par lot :
-   A (métadonnées bibliographiques), B (couvertures), C (données de
-   lecture). Chaque lot : tests sur une copie de la base réelle d'abord
-   (`Samples/kobo/KoboReader.sqlite`, mode `--copier` du harnais de
-   diagnostic), puis sauvegarde datée et vérifiée avant toute écriture,
-   transactions avec rollback, contrôles d'intégrité avant/après, conflits
-   présentés à l'utilisateur. Les écritures sur les caches de couvertures et
-   la lecture/écriture de ReadStatus restent interdites tant que les
-   observations correspondantes (ReadStatus > 0, chaîne de rafraîchissement
-   des couvertures) n'ont pas été faites sur la vraie liseuse.
+1. Brancher la liseuse et jouer la préparation du lot A : `kobo-diag
+   --copier` (copie vérifiée de la base réelle dans
+   `Samples/kobo/KoboReader.sqlite`) + `StudyWriteAnalysis` (contraintes
+   réelles sur `content`), puis rejouer `KoboRealDatabaseWriteTests` sur
+   cette copie — **un test ignoré n'est pas un test réussi** : tant que la
+   fixture réelle est absente, l'activation du lot A reste bloquée.
+2. Faire valider le rapport final du lot A (`docs/kobo-rapport-lot-a.md`,
+   qui prolonge `docs/kobo-rapport-ecriture.md` et
+   `docs/kobo-analyse-ecritures-content.md`) par l'utilisateur, puis — et
+   seulement après — activer la phase d'écriture, lot par lot : A
+   (métadonnées bibliographiques), B (couvertures), C (données de lecture).
+   Chaque lot : tests sur une copie de la base réelle d'abord, puis
+   sauvegarde datée et vérifiée avant toute écriture, transactions avec
+   rollback, contrôles d'intégrité avant/après, journal des écritures et
+   restauration ciblée, conflits présentés à l'utilisateur. Les écritures
+   sur les caches de couvertures et la lecture/écriture de ReadStatus
+   restent interdites tant que les observations correspondantes
+   (ReadStatus > 0, chaîne de rafraîchissement des couvertures) n'ont pas
+   été faites sur la vraie liseuse.
