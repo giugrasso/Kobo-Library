@@ -99,6 +99,25 @@
                             </Border.Style>
                             <TextBlock Text="🖼 Vignette importée" FontSize="9" Foreground="#8FD2FA"/>
                         </Border>
+                        <!-- État de synchronisation Kobo (badge ⟳) : visible dès que
+                             l'ouvrage porte un état autre que « non synchronisé ».
+                             Le symbole et l'infobulle viennent du modèle Book. -->
+                        <Border Background="#2A2438" CornerRadius="3" Padding="5,2" Margin="0,0,5,3"
+                                ToolTip="{Binding KoboSyncTooltip}">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding HasKoboState}" Value="True">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <TextBlock FontSize="9" Foreground="#C9A6F8">
+                                <Run Text="{Binding KoboBadgeSymbol, Mode=OneWay}"/><Run Text=" Kobo"/>
+                            </TextBlock>
+                        </Border>
                     </WrapPanel>
                 </StackPanel>
             </Border>
@@ -145,6 +164,12 @@
                     <Button x:Name="SeriesNavButton" Content="▥   Séries" HorizontalContentAlignment="Left"
                             Background="Transparent" Margin="0,0,0,5" Click="SeriesNavButton_Click"/>
 
+                    <TextBlock Text="LISEUSE" Foreground="{StaticResource MutedBrush}" FontSize="10"
+                               FontWeight="Bold" Margin="12,14,0,10"/>
+                    <Button x:Name="KoboSyncButton" Content="📱   Synchronisation Kobo…" HorizontalContentAlignment="Left"
+                            Background="Transparent" Margin="0,0,0,5" Click="KoboSyncButton_Click"
+                            ToolTip="Diagnostic lecture seule de la liseuse : schéma, progression, signets, annotations"/>
+
                     <TextBlock Text="PARAMÈTRES" Foreground="{StaticResource MutedBrush}" FontSize="10"
                                FontWeight="Bold" Margin="12,14,0,10"/>
                     <Button Content="⚙   Paramètres…" HorizontalContentAlignment="Left"
@@ -154,9 +179,10 @@
 
                 <Border DockPanel.Dock="Bottom" Background="#1B2029" CornerRadius="8" Margin="14" Padding="12">
                     <StackPanel>
-                        <TextBlock Text="KOBO CLARA BW" FontSize="10" FontWeight="Bold" Foreground="{StaticResource MutedBrush}"/>
-                        <TextBlock Text="Non connectée" Margin="0,5,0,0" FontSize="12"/>
-                        <TextBlock Text="Branchez votre liseuse pour synchroniser." TextWrapping="Wrap"
+                        <TextBlock x:Name="DeviceStatusTitle" Text="LISEUSE KOBO" FontSize="10" FontWeight="Bold"
+                                   Foreground="{StaticResource MutedBrush}"/>
+                        <TextBlock x:Name="DeviceStatusText" Text="Non connectée" Margin="0,5,0,0" FontSize="12"/>
+                        <TextBlock x:Name="DeviceStatusHint" Text="Branchez votre liseuse pour synchroniser." TextWrapping="Wrap"
                                    Foreground="{StaticResource MutedBrush}" FontSize="10" Margin="0,4,0,0"/>
                     </StackPanel>
                 </Border>
@@ -342,6 +368,10 @@
                                 Padding="5,2" Margin="0,0,5,3" Visibility="Collapsed"
                                 ToolTip="Couverture téléchargée depuis un fournisseur">
                             <TextBlock Text="🖼 Vignette importée" FontSize="9" Foreground="#8FD2FA"/>
+                        </Border>
+                        <Border x:Name="PreviewKoboBadge" Background="#2A2438" CornerRadius="3"
+                                Padding="5,2" Margin="0,0,5,3" Visibility="Collapsed">
+                            <TextBlock x:Name="PreviewKoboBadgeText" FontSize="9" Foreground="#C9A6F8"/>
                         </Border>
                     </WrapPanel>
 

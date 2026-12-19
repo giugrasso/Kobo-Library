@@ -29,11 +29,13 @@ public sealed class BookRepository
             INSERT INTO Books (file_path, title, author, series, volume_number, isbn, identifier,
                                language, publisher, published_date, description, cover_path,
                                content_hash, date_added, date_modified, notes,
-                               metadata_enriched, cover_enriched)
+                               metadata_enriched, cover_enriched,
+                               kobo_content_id, kobo_sync_state, kobo_device_label, kobo_last_sync)
             VALUES ($filePath, $title, $author, $series, $volumeNumber, $isbn, $identifier,
                     $language, $publisher, $publishedDate, $description, $coverPath,
                     $contentHash, $dateAdded, $dateModified, $notes,
-                    $metadataEnriched, $coverEnriched);
+                    $metadataEnriched, $coverEnriched,
+                    $koboContentId, $koboSyncState, $koboDeviceLabel, $koboLastSync);
             SELECT last_insert_rowid();
             """;
         command.Parameters.AddWithValue("$filePath", book.FilePath);
@@ -54,6 +56,10 @@ public sealed class BookRepository
         command.Parameters.AddWithValue("$notes", book.Notes);
         command.Parameters.AddWithValue("$metadataEnriched", book.MetadataEnriched ? 1 : 0);
         command.Parameters.AddWithValue("$coverEnriched", book.CoverEnriched ? 1 : 0);
+        command.Parameters.AddWithValue("$koboContentId", book.KoboContentId);
+        command.Parameters.AddWithValue("$koboSyncState", book.KoboSyncState);
+        command.Parameters.AddWithValue("$koboDeviceLabel", book.KoboDeviceLabel);
+        command.Parameters.AddWithValue("$koboLastSync", book.KoboLastSync);
 
         book.Id = (long)command.ExecuteScalar()!;
         book.DateAdded = DateTime.Parse(now, null, System.Globalization.DateTimeStyles.RoundtripKind);
@@ -68,7 +74,8 @@ public sealed class BookRepository
         command.CommandText = """
             SELECT id, file_path, title, author, series, volume_number, isbn, identifier,
                    language, publisher, published_date, description, cover_path, content_hash, date_added, notes,
-                   metadata_enriched, cover_enriched
+                   metadata_enriched, cover_enriched,
+                   kobo_content_id, kobo_sync_state, kobo_device_label, kobo_last_sync
             FROM Books
             ORDER BY date_added, id;
             """;
@@ -87,7 +94,8 @@ public sealed class BookRepository
         command.CommandText = """
             SELECT id, file_path, title, author, series, volume_number, isbn, identifier,
                    language, publisher, published_date, description, cover_path, content_hash, date_added, notes,
-                   metadata_enriched, cover_enriched
+                   metadata_enriched, cover_enriched,
+                   kobo_content_id, kobo_sync_state, kobo_device_label, kobo_last_sync
             FROM Books
             WHERE file_path = $filePath;
             """;
@@ -130,7 +138,11 @@ public sealed class BookRepository
         DateAdded = DateTime.Parse(reader.GetString(14), null, System.Globalization.DateTimeStyles.RoundtripKind),
         Notes = reader.GetString(15),
         MetadataEnriched = reader.GetInt64(16) != 0,
-        CoverEnriched = reader.GetInt64(17) != 0
+        CoverEnriched = reader.GetInt64(17) != 0,
+        KoboContentId = reader.GetString(18),
+        KoboSyncState = reader.GetString(19),
+        KoboDeviceLabel = reader.GetString(20),
+        KoboLastSync = reader.GetString(21)
     };
 
     /// <summary>
@@ -170,6 +182,8 @@ public sealed class BookRepository
                 isbn = $isbn, identifier = $identifier, language = $language, publisher = $publisher,
                 published_date = $publishedDate, description = $description, cover_path = $coverPath,
                 notes = $notes, metadata_enriched = $metadataEnriched, cover_enriched = $coverEnriched,
+                kobo_content_id = $koboContentId, kobo_sync_state = $koboSyncState,
+                kobo_device_label = $koboDeviceLabel, kobo_last_sync = $koboLastSync,
                 date_modified = $dateModified
             WHERE id = $id;
             """;
@@ -188,6 +202,10 @@ public sealed class BookRepository
         command.Parameters.AddWithValue("$notes", book.Notes);
         command.Parameters.AddWithValue("$metadataEnriched", book.MetadataEnriched ? 1 : 0);
         command.Parameters.AddWithValue("$coverEnriched", book.CoverEnriched ? 1 : 0);
+        command.Parameters.AddWithValue("$koboContentId", book.KoboContentId);
+        command.Parameters.AddWithValue("$koboSyncState", book.KoboSyncState);
+        command.Parameters.AddWithValue("$koboDeviceLabel", book.KoboDeviceLabel);
+        command.Parameters.AddWithValue("$koboLastSync", book.KoboLastSync);
         command.Parameters.AddWithValue("$dateModified", DateTime.UtcNow.ToString("O"));
 
         return command.ExecuteNonQuery() > 0;

@@ -1,0 +1,258 @@
+using KoboLibrary.Models;
+
+namespace KoboLibrary.Services.Kobo;
+
+/// <summary>Résultat d'un import des données de lecture de la liseuse.</summary>
+public sealed record KoboImportReport(
+    int ReadingStates,
+    int Annotations,
+    int Words,
+    IReadOnlyDictionary<long, string> AutoLinks,
+    IReadOnlyList<KoboMatchSuggestion> Suggestions,
+    IReadOnlyList<string> Warnings);
+
+/// <summary>
+/// Importe DEpuis la liseuse (lecture seule) : état de lecture (progression,
+/// statut, dernière lecture, temps passé, position), signets/surlignages/
+/// annotations (table Bookmark) et mots du dictionnaire (WordList).
+/// Les requêtes sont construites défensivement : seules les colonnes
+/// réellement observées dans le schéma sont lues.
+/// Interruption propre : tout est lu en mémoire AVANT toute écriture locale —
+/// si la liseuse disparaît pendant la lecture, aucune écriture partielle.
+/// </summary>
+public sealed class KoboReadingDataImporter
+{
+    private readonly KoboConnectionManager _connections;
+    private readonly KoboDatabaseInspector _inspector;
+
+    public KoboReadingDataImporter(KoboConnectionManager connections, KoboDatabaseInspector inspector)
+    {
+        _connections = connections;
+        _inspector = inspector;
+    }
+
+    public KoboImportReport Import(
+        KoboDeviceInfo device,
+        KoboSchemaReport schema,
+        KoboSyncRepository local,
+        IReadOnlyList<Book> localBooks)
+    {
+        _connections.EnsureDevicePresent(device);
+
+        var warnings = new List<string>();
+        List<DeviceReading> deviceReadings;
+        List<DeviceBookmarkRow> deviceBookmarks;
+        List<DeviceWordRow> deviceWords;
+
+        using (var connection = _connections.OpenReadOnly(device))
+        {
+            deviceReadings = ReadReadings(connection, schema, warnings);
+            deviceBookmarks = ReadBookmarks(connection, schema, warnings);
+            deviceWords = ReadWords(connection, schema, warnings);
+        }
+
+        // La liseuse a-t-elle tenu jusqu'au bout de la lecture ?
+        _connections.EnsureDevicePresent(device);
+
+        // Identification stable local ↔ liseuse (pur, testable).
+        var deviceBooks = deviceReadings
+            .Select(r => new DeviceBook(r.ContentId, r.Title, r.Author, r.Isbn))
+            .ToList();
+        var (autoLinks, suggestions) = KoboBookMatcher.Match(localBooks, deviceBooks);
+
+        var now = DateTime.UtcNow.ToString("O");
+        var stateCount = 0;
+        var annotationCount = 0;
+        var wordCount = 0;
+
+        foreach (var reading in deviceReadings)
+        {
+            var bookId = MatchBookId(autoLinks, reading.ContentId);
+            local.UpsertReadingState(new KoboReadingState(
+                reading.ContentId,
+                bookId,
+                reading.Title,
+                reading.Author,
+                reading.PercentRead,
+                reading.ReadStatus,
+                reading.DateLastRead,
+                reading.TimeSpentReading,
+                reading.LastTimeStartedReading,
+                reading.ChapterId,
+                reading.ParagraphOffset,
+                reading.WordOffset,
+                DeviceUpdatedAt(reading),
+                now));
+            stateCount++;
+        }
+
+        foreach (var bookmark in deviceBookmarks)
+        {
+            local.UpsertAnnotation(new KoboAnnotation(
+                bookmark.BookmarkId,
+                bookmark.ContentId,
+                MatchBookId(autoLinks, bookmark.ContentId),
+                bookmark.Kind,
+                bookmark.Text,
+                bookmark.Annotation,
+                bookmark.Color,
+                bookmark.ChapterProgress,
+                bookmark.StartContainerPath,
+                bookmark.StartOffset,
+                bookmark.DateCreated,
+                bookmark.DateModified,
+                now));
+            annotationCount++;
+        }
+
+        foreach (var word in deviceWords)
+        {
+            local.InsertWordIfMissing(new KoboWord(word.Text, word.VolumeId, word.DictSuffix, word.DateCreated, now));
+            wordCount++;
+        }
+
+        return new KoboImportReport(stateCount, annotationCount, wordCount, autoLinks, suggestions, warnings);
+    }
+
+    private static long MatchBookId(IReadOnlyDictionary<long, string> autoLinks, string contentId)
+    {
+        foreach (var (bookId, linkedContentId) in autoLinks)
+        {
+            if (string.Equals(linkedContentId, contentId, StringComparison.Ordinal))
+                return bookId;
+        }
+        return 0; //pas de lien certain : les données restent importées, rattachées plus tard
+    }
+
+    private static string DeviceUpdatedAt(DeviceReading reading) =>
+        !string.IsNullOrEmpty(reading.DateLastRead) ? reading.DateLastRead
+        : !string.IsNullOrEmpty(reading.LastTimeStartedReading) ? reading.LastTimeStartedReading
+        : "";
+
+    // ---- Lectures défensives (colonnes observées uniquement) ----------------
+
+    private sealed record DeviceReading(
+        string ContentId, string Title, string Author, string? Isbn,
+        int PercentRead, int ReadStatus, string DateLastRead, int TimeSpentReading,
+        string LastTimeStartedReading, string ChapterId, int ParagraphOffset, int WordOffset);
+
+    private sealed record DeviceBookmarkRow(
+        string BookmarkId, string ContentId, string Kind, string Text, string Annotation,
+        int Color, double ChapterProgress, string StartContainerPath, long StartOffset,
+        string DateCreated, string DateModified);
+
+    private sealed record DeviceWordRow(string Text, string VolumeId, string DictSuffix, string DateCreated);
+
+    private static List<DeviceReading> ReadReadings(Microsoft.Data.Sqlite.SqliteConnection connection, KoboSchemaReport schema, List<string> warnings)
+    {
+        var readings = new List<DeviceReading>();
+        if (!schema.HasTable("content"))
+        {
+            warnings.Add("table content absente : aucun état de lecture importé");
+            return readings;
+        }
+
+        // Sélection défensive : chaque colonne n'est lue que si observée.
+        string Col(string name, string fallback) => schema.HasColumn("content", name) ? name : $"NULL AS {fallback}";
+        var sql = $"""
+            SELECT ContentID,
+                   {Col("Title", "TitleDummy")},
+                   {Col("Attribution", "AuthorDummy")},
+                   {Col("ISBN", "IsbnDummy")},
+                   {Col("___PercentRead", "PercentDummy")},
+                   {Col("ReadStatus", "StatusDummy")},
+                   {Col("DateLastRead", "LastReadDummy")},
+                   {Col("TimeSpentReading", "TimeDummy")},
+                   {Col("LastTimeStartedReading", "StartedDummy")},
+                   {Col("ChapterIDBookmarked", "ChapterDummy")},
+                   {Col("ParagraphBookmarked", "ParagraphDummy")},
+                   {Col("BookmarkWordOffset", "WordDummy")}
+            FROM content
+            WHERE ContentType = 6;
+            """;
+
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            readings.Add(new DeviceReading(
+                reader.GetString(0),
+                Str(reader, 1), Str(reader, 2),
+                reader.IsDBNull(3) ? null : reader.GetString(3),
+                Int(reader, 4), Int(reader, 5), Str(reader, 6), Int(reader, 7),
+                Str(reader, 8), Str(reader, 9), Int(reader, 10), Int(reader, 11)));
+        }
+        return readings;
+    }
+
+    private static List<DeviceBookmarkRow> ReadBookmarks(Microsoft.Data.Sqlite.SqliteConnection connection, KoboSchemaReport schema, List<string> warnings)
+    {
+        var bookmarks = new List<DeviceBookmarkRow>();
+        if (!schema.HasTable("Bookmark") || !schema.HasColumn("Bookmark", "BookmarkID"))
+        {
+            warnings.Add("table Bookmark absente ou sans BookmarkID : aucun signet importé");
+            return bookmarks;
+        }
+
+        string Col(string name, string fallback) => schema.HasColumn("Bookmark", name) ? name : $"NULL AS {fallback}";
+        var sql = $"""
+            SELECT BookmarkID,
+                   {Col("ContentID", "ContentDummy")},
+                   {Col("Type", "TypeDummy")},
+                   {Col("Text", "TextDummy")},
+                   {Col("Annotation", "AnnotationDummy")},
+                   {Col("Color", "ColorDummy")},
+                   {Col("ChapterProgress", "ProgressDummy")},
+                   {Col("StartContainerPath", "PathDummy")},
+                   {Col("StartOffset", "OffsetDummy")},
+                   {Col("DateCreated", "CreatedDummy")},
+                   {Col("DateModified", "ModifiedDummy")}
+            FROM Bookmark;
+            """;
+
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            bookmarks.Add(new DeviceBookmarkRow(
+                reader.GetString(0), Str(reader, 1), Str(reader, 2), Str(reader, 3), Str(reader, 4),
+                Int(reader, 5), reader.IsDBNull(6) ? 0 : reader.GetDouble(6), Str(reader, 7),
+                reader.IsDBNull(8) ? 0 : Convert.ToInt64(reader.GetValue(8)), Str(reader, 9), Str(reader, 10)));
+        }
+        return bookmarks;
+    }
+
+    private static List<DeviceWordRow> ReadWords(Microsoft.Data.Sqlite.SqliteConnection connection, KoboSchemaReport schema, List<string> warnings)
+    {
+        var words = new List<DeviceWordRow>();
+        if (!schema.HasTable("WordList") || !schema.HasColumn("WordList", "Text"))
+        {
+            warnings.Add("table WordList absente ou sans colonne Text : aucun mot importé");
+            return words;
+        }
+
+        string Col(string name, string fallback) => schema.HasColumn("WordList", name) ? name : $"NULL AS {fallback}";
+        var sql = $"""
+            SELECT Text,
+                   {Col("VolumeId", "VolumeDummy")},
+                   {Col("DictSuffix", "SuffixDummy")},
+                   {Col("DateCreated", "CreatedDummy")}
+            FROM WordList;
+            """;
+
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+            words.Add(new DeviceWordRow(Str(reader, 0), Str(reader, 1), Str(reader, 2), Str(reader, 3)));
+        return words;
+    }
+
+    private static string Str(Microsoft.Data.Sqlite.SqliteDataReader reader, int ordinal) =>
+        reader.IsDBNull(ordinal) ? "" : reader.GetValue(ordinal)?.ToString() ?? "";
+
+    private static int Int(Microsoft.Data.Sqlite.SqliteDataReader reader, int ordinal) =>
+        reader.IsDBNull(ordinal) ? 0 : Convert.ToInt32(reader.GetValue(ordinal));
+}

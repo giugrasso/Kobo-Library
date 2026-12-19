@@ -18,7 +18,11 @@ non testée sur une vraie Clara BW ne doit pas être présentée comme disponibl
   (`dotnet list package --vulnerable --include-transitive`).
 - Projet de tests `KoboLibrary.Tests` (xunit) : couvre `EpubService` et
   `LibraryService` avec des EPUB fabriqués en mémoire (`EpubBuilder`), aucune
-  fixture binaire. Pas de CI, pas de `opencode.json`.
+  fixture binaire ; le module Kobo est couvert par `KoboSyncTests` +
+  `KoboBookMatcherTests` sur des bases synthétiques
+  (`KoboDatabaseBuilder`, schéma de la famille `kobo-content-v176` observé
+  le 19/12/2026, anonymisé — aucune fixture binaire réelle non plus).
+  Pas de CI, pas de `opencode.json`.
 - Dossier `Samples/` à la racine : EPUB réels pour tests manuels, **ignoré par
   Git** (seul son README est suivi). `SamplesEpubTests` les lit automatiquement
   s'il en contient (`dotnet test --logger "console;verbosity=detailed"` pour
@@ -40,9 +44,27 @@ non testée sur une vraie Clara BW ne doit pas être présentée comme disponibl
   `Data/LibraryDatabase.cs` + `Data/BookRepository.cs` +
   `Data/SettingsRepository.cs` (SQLite via `Microsoft.Data.Sqlite`),
   `BookDetailWindow` (fiche ouvrage), `SettingsWindow` (paramètres),
-  `BulkEditWindow` (édition groupée des champs cohérents) et
+  `BulkEditWindow` (édition groupée des champs cohérents),
+  `KoboSyncWindow` (synchronisation Kobo, lecture seule) et
   `Converters/CoverPathToImageConverter.cs`. Ne pas inventer de couches
   absentes.
+- Module Kobo (`Services/Kobo/`, 12 fichiers) : `KoboDeviceDetector`
+  (dossiers amovibles contenant `.kobo\KoboReader.sqlite`),
+  `KoboConnectionManager` (ouverture `ReadOnly` + `Pooling=False`, repli
+  copie principal+`-wal`+`-shm` si ouverture impossible),
+  `KoboDatabaseInspector` (schéma réel : `PRAGMA table_info`, `DbVersion`,
+  intégrité, sidecars), `KoboSchemaAdapter` (familles de schéma,
+  `Known`/`Incompatible`/`Unknown`), `KoboBackupService` (copie datée via
+  `BackupDatabase` + `integrity_check`), `KoboBookMatcher` (identification
+  pure : ISBN → nom de fichier sideloadé → titre+auteur → suggestion),
+  `KoboSyncRepository`/`KoboSyncHistoryService` (table locale, migration v7),
+  `KoboReadingDataImporter` (lectures défensives colonnes observées
+  uniquement), `KoboSyncService` (orchestration, ne lève jamais). L'UI ne
+  fait jamais de SQL sur la base de la liseuse. **Phase lecture seule :
+  `DeviceWritesAllowed` est toujours `false` et
+  `KoboMetadataSynchronizer.Push`/`KoboCoverSynchronizer.Push` lèvent
+  `NotSupportedException`** — n'activer aucune écriture tant que
+  `docs/kobo-rapport-schema.md` n'est pas validé par l'utilisateur.
 - Racine de bibliothèque codée en dur dans `LibraryService.LibraryRoot`
   (`Documents\KoboLibrary`), créée au constructeur du service ; le
   constructeur accepte une racine optionnelle (utilisée par les tests).
@@ -126,8 +148,10 @@ désactiver le nullable pour les faire disparaître.
 - Migrations SQLite : `PRAGMA user_version` + transactions avec rollback
   dans `LibraryDatabase.Migrate` (v1 Books, v2 colonne `isbn`, v3 table
   `Settings`, v4 colonne `content_hash`, v5 colonne `notes`, v6 drapeaux
-  `metadata_enriched`/`cover_enriched`). Toute nouvelle
-  table ou colonne passe par une migration incrémentale — ne jamais
+  `metadata_enriched`/`cover_enriched`, v7 colonnes Kobo `kobo_content_id`/
+  `kobo_sync_state`/`kobo_device_label`/`kobo_last_sync` + tables
+  `KoboReadingState`/`KoboAnnotations`/`KoboWords`/`KoboSyncHistory`). Toute
+  nouvelle table ou colonne passe par une migration incrémentale — ne jamais
   `ALTER`/`CREATE` hors `Migrate`, et mettre à jour les assertions de version
   dans `BookRepositoryTests`/`SettingsRepositoryTests`. Chaque bloc de
   migration doit finir par `SetUserVersion` + `Commit` — un oubli fait
@@ -158,10 +182,10 @@ désactiver le nullable pour les faire disparaître.
   (auteur vidé = retour au placeholder `Book.PlaceholderAuthor`). Titre, ISBN,
   description et notes sont exclus de l'édition groupée.
 - Les notes personnelles (colonne `notes`, migration v5) sont lues à l'ordinal
-  15 et les drapeaux `metadata_enriched`/`cover_enriched` (migration v6) aux
-  ordinaux 16/17 dans `BookRepository.ReadBook` — ajouter une colonne =
-  l'ajouter en fin de SELECT et recaler les ordinaux, sinon `IndexOutOfRange`
-  au premier chargement.
+  15, les drapeaux `metadata_enriched`/`cover_enriched` (migration v6) aux
+  ordinaux 16/17 et les colonnes Kobo (migration v7) aux ordinaux 18-21 dans
+  `BookRepository.ReadBook` — ajouter une colonne = l'ajouter en fin de SELECT
+  et recaler les ordinaux, sinon `IndexOutOfRange` au premier chargement.
 - `BookRepository.Update` persiste `cover_path` : une couverture fournisseur
   téléchargée depuis la fiche (`BookDetailWindow.ApplyMatchAsync` écrit le
   chemin en mémoire) doit survivre au redémarrage. Ne jamais retirer cette
@@ -173,6 +197,39 @@ désactiver le nullable pour les faire disparaître.
   n'est posé dans `BookDetailWindow` qu'à l'« Enregistrer » suivant
   l'application d'un résultat fournisseur (`_matchApplied`) — un « Annuler »
   ne doit rien activer ni persister.
+- Kobo — Microsoft.Data.Sqlite 10 n'expose que DEUX surcharges de
+  `BackupDatabase` : `(destination)` et `(destination, destinationName,
+  sourceName)`. La version 6 arguments de sqlite3_backup n'existe pas —
+  CS1501 si tenté. Utiliser `(destination)` : snapshot cohérent, WAL géré
+  par SQLite elle-même.
+- Kobo — la version du firmware N'est PAS `PRAGMA user_version` (toujours 0
+  sur la Clara BW observée) : c'est la table `DbVersion(version)` qu'il faut
+  lire. Le schéma réel observé (DbVersion 176, famille `kobo-content-v176`)
+  est documenté dans `docs/kobo-rapport-schema.md` ; ne jamais présumer une
+  colonne : chaque lecture est gardée par `PRAGMA table_info`
+  (`KoboReadingDataImporter`).
+- Kobo — politique de schéma conservatrice en phase lecture seule :
+  `Unknown` (table `content` absente) OU `Incompatible` (même une seule
+  colonne utile manquante) = opération refusée, éléments manquants listés
+  pour le rapport. Ne pas assouplir sans décision explicite.
+- Kobo — comparaison ISBN : `KoboBookMatcher.Normalize` remplace la
+  ponctuation par des espaces, donc « 978-2-290-35343-1 » ≠
+  « 9782290353431 » après normalisation. La comparaison passe par
+  `IsbnKey` dédié (chiffres + X uniquement) — ne pas comparer les ISBN via
+  `Normalize`.
+- Kobo — `KoboDeviceDetector` est `sealed` : pas de membre `virtual`
+  possible. Le test injecte `DriveEnumerator` (propriété `Func`) au lieu
+  d'hériter. Même piège pour les helpers de test : une méthode d'instance
+  d'une classe de test xUnit n'est pas accessible depuis un helper `static`.
+- Kobo — `KoboDatabaseBuilder` crée son schéma paresseusement
+  (`EnsureSchema` + `CREATE TABLE IF NOT EXISTS`) : les tests appellent
+  `AddBook`/`AddBookmark`/`AddWord` AVANT `Build()` ; sans paresse,
+  « no such table: content ». `Lock()` garde une transaction EXCLUSIVE
+  ouverte jusqu'au Dispose du retour.
+- PowerShell : `Get-Content -Raw`/`Set-Content` sans `-Encoding UTF8`
+  corrompent les accents des fichiers sources (caractères parasites
+  observés dans du texte français). Toujours `-Encoding UTF8` ou passer par
+  les outils d'édition dédiés.
 
 ## Règles projet non négociables
 
@@ -182,10 +239,14 @@ désactiver le nullable pour les faire disparaître.
   Open Library), jamais de scraping fragile, jamais de contournement
   d'anti-robots. N'envoyer que titre/auteur/ISBN — jamais le fichier EPUB.
 - Pas de dépendance à Calibre.
-- Kobo (non implémenté à ce jour) : `.kobo/KoboReader.sqlite` est critique —
-  sauvegarde datée et vérifiée avant toute écriture, transactions SQLite avec
-  rollback, mode diagnostic lecture seule d'abord, inspecter le schéma réel
-  plutôt que présumer un format, respecter l'éjection USB.
+- Kobo : `.kobo/KoboReader.sqlite` est critique — sauvegarde datée et
+  vérifiée avant toute écriture, transactions SQLite avec rollback, mode
+  diagnostic lecture seule d'abord, inspecter le schéma réel plutôt que
+  présumer un format, respecter l'éjection USB. **La phase lecture seule est
+  implémentée et validée sur une Clara BW réelle (base de la liseuse
+  vérifiée inchangée, SHA-256) ; les écritures restent interdites
+  (`NotSupportedException`) tant que `docs/kobo-rapport-schema.md` n'est pas
+  validé par l'utilisateur.**
 - Prévoir MVVM quand la logique grandit : les ViewModels ne doivent pas accéder
   directement à SQLite ou aux API réseau.
 
@@ -216,6 +277,15 @@ les vignettes (enrichissement fournisseur uniquement — `Book.MetadataEnriched`
 / `CoverEnriched`, migration v6), la sélection
 multiple avec actions groupées (`BulkEditWindow`) et l'aperçu sur sélection
 simple avec notes personnelles (colonne `notes`, migration v5 — éditées dans
-l'aperçu et la fiche). 133 tests.
-Voir « Prochaines étapes » du `README.md` : il ne reste que la synchronisation
-Kobo — ne pas la traiter comme déjà faite.
+l'aperçu et la fiche). Étape 6 : synchronisation Kobo en **lecture seule**
+(module `Services/Kobo/`, migration v7, `KoboSyncWindow`, badges ⟳ Kobo,
+section « KOBO » de la fiche, import de la progression/signets/annotations/
+mots, sauvegarde vérifiée, historique, identification `KoboBookMatcher`) —
+schéma réel inspecté sur la Clara BW de l'utilisateur (DbVersion 176,
+famille `kobo-content-v176`), rapport technique dans
+`docs/kobo-rapport-schema.md`, validation réelle bout en bout réussie
+(27 états de lecture importés, base de la liseuse vérifiée inchangée par
+SHA-256). 161 tests.
+Voir « Prochaines étapes » du `README.md` : ne reste que la phase
+d'écriture sur la liseuse — à n'activer qu'après validation du rapport
+technique par l'utilisateur (ne pas la traiter comme déjà faite).

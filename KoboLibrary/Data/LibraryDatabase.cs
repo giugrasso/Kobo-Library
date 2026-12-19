@@ -201,7 +201,91 @@ public sealed class LibraryDatabase
             }
         }
 
-        // Étapes futures : if (version < 7) { ... } avec incrémentation de user_version.
+        if (version < 7)
+        {
+            using var transaction = connection.BeginTransaction();
+            try
+            {
+                using var command = connection.CreateCommand();
+                command.Transaction = transaction;
+                // Synchronisation Kobo (phase lecture seule) :
+                // - état de synchronisation par ouvrage (colonnes Books) ;
+                // - données de lecture importées de la liseuse (progression,
+                //   signets/surlignages, mots du dictionnaire) — données
+                //   utilisateur : jamais supprimées ni écrasées par une valeur
+                //   plus ancienne ;
+                // - historique des opérations de synchronisation.
+                command.CommandText = """
+                    ALTER TABLE Books ADD COLUMN kobo_content_id TEXT NOT NULL DEFAULT '';
+                    ALTER TABLE Books ADD COLUMN kobo_sync_state TEXT NOT NULL DEFAULT 'none';
+                    ALTER TABLE Books ADD COLUMN kobo_device_label TEXT NOT NULL DEFAULT '';
+                    ALTER TABLE Books ADD COLUMN kobo_last_sync TEXT NOT NULL DEFAULT '';
+
+                    CREATE TABLE IF NOT EXISTS KoboReadingState (
+                        content_id TEXT PRIMARY KEY,
+                        book_id INTEGER NOT NULL DEFAULT 0,
+                        title TEXT NOT NULL DEFAULT '',
+                        author TEXT NOT NULL DEFAULT '',
+                        percent_read INTEGER NOT NULL DEFAULT 0,
+                        read_status INTEGER NOT NULL DEFAULT 0,
+                        date_last_read TEXT NOT NULL DEFAULT '',
+                        time_spent_reading INTEGER NOT NULL DEFAULT 0,
+                        last_time_started_reading TEXT NOT NULL DEFAULT '',
+                        chapter_id TEXT NOT NULL DEFAULT '',
+                        paragraph_offset INTEGER NOT NULL DEFAULT 0,
+                        word_offset INTEGER NOT NULL DEFAULT 0,
+                        device_updated_at TEXT NOT NULL DEFAULT '',
+                        imported_at TEXT NOT NULL DEFAULT ''
+                    );
+
+                    CREATE TABLE IF NOT EXISTS KoboAnnotations (
+                        bookmark_id TEXT PRIMARY KEY,
+                        content_id TEXT NOT NULL DEFAULT '',
+                        book_id INTEGER NOT NULL DEFAULT 0,
+                        kind TEXT NOT NULL DEFAULT '',
+                        quoted_text TEXT NOT NULL DEFAULT '',
+                        annotation TEXT NOT NULL DEFAULT '',
+                        color INTEGER NOT NULL DEFAULT 0,
+                        chapter_progress REAL NOT NULL DEFAULT 0,
+                        start_container_path TEXT NOT NULL DEFAULT '',
+                        start_offset INTEGER NOT NULL DEFAULT 0,
+                        date_created TEXT NOT NULL DEFAULT '',
+                        date_modified TEXT NOT NULL DEFAULT '',
+                        imported_at TEXT NOT NULL DEFAULT ''
+                    );
+
+                    CREATE TABLE IF NOT EXISTS KoboWords (
+                        word TEXT NOT NULL,
+                        content_id TEXT NOT NULL DEFAULT '',
+                        dict_suffix TEXT NOT NULL DEFAULT '',
+                        date_created TEXT NOT NULL DEFAULT '',
+                        imported_at TEXT NOT NULL DEFAULT '',
+                        PRIMARY KEY (word, content_id)
+                    );
+
+                    CREATE TABLE IF NOT EXISTS KoboSyncHistory (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        device_label TEXT NOT NULL DEFAULT '',
+                        mode TEXT NOT NULL DEFAULT '',
+                        status TEXT NOT NULL DEFAULT '',
+                        started_at TEXT NOT NULL DEFAULT '',
+                        finished_at TEXT NOT NULL DEFAULT '',
+                        details TEXT NOT NULL DEFAULT ''
+                    );
+                    """;
+                command.ExecuteNonQuery();
+
+                SetUserVersion(connection, transaction, 7);
+                transaction.Commit();
+            }
+            catch
+            {
+                transaction.Rollback();
+                throw;
+            }
+        }
+
+        // Étapes futures : if (version < 8) { ... } avec incrémentation de user_version.
     }
 
     private static int ReadUserVersion(SqliteConnection connection)

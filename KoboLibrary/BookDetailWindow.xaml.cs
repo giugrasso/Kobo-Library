@@ -3,6 +3,7 @@ using KoboLibrary.Converters;
 using KoboLibrary.Data;
 using KoboLibrary.Models;
 using KoboLibrary.Services;
+using KoboLibrary.Services.Kobo;
 using KoboLibrary.Services.Metadata;
 
 namespace KoboLibrary;
@@ -61,6 +62,57 @@ public partial class BookDetailWindow : Window
             CoverImage.Source = cover;
         else
             CoverImage.Visibility = Visibility.Collapsed;
+
+        FillKoboInfo(book);
+    }
+
+    /// <summary>Renseigne la section « KOBO » : état de synchronisation,
+    /// périphérique, dernière synchro, identifiant liseuse et données de
+    /// lecture importées (progression, dernière lecture, temps passé,
+    /// annotations). Lecture seule — aucune requête sur la base de la liseuse.</summary>
+    private void FillKoboInfo(Book book)
+    {
+        var lines = new List<string> { $"État : {KoboSyncStates.ToFrench(book.KoboSyncState)}" };
+
+        if (!string.IsNullOrEmpty(book.KoboDeviceLabel))
+            lines.Add($"Périphérique : {book.KoboDeviceLabel}");
+
+        if (DateTime.TryParse(book.KoboLastSync, null, System.Globalization.DateTimeStyles.RoundtripKind, out var when))
+            lines.Add($"Dernière synchronisation : {when.ToLocalTime():dd/MM/yyyy HH:mm}");
+
+        if (!string.IsNullOrEmpty(book.KoboContentId))
+            lines.Add($"Identifiant liseuse : {book.KoboContentId}");
+
+        if (!string.IsNullOrEmpty(book.KoboContentId))
+        {
+            var repository = new KoboSyncRepository(new LibraryDatabase(_library.DatabasePath));
+
+            var state = repository.GetReadingStates()
+                .FirstOrDefault(s => s.ContentId == book.KoboContentId);
+            if (state is not null)
+            {
+                lines.Add($"Progression sur la liseuse : {state.PercentRead} %");
+                if (!string.IsNullOrEmpty(state.DateLastRead))
+                    lines.Add($"Dernière lecture : {state.DateLastRead}");
+                if (state.TimeSpentReading > 0)
+                    lines.Add($"Temps de lecture : {FormatDuration(state.TimeSpentReading)}");
+            }
+
+            var annotations = repository.GetAnnotations()
+                .Count(a => a.ContentId == book.KoboContentId);
+            if (annotations > 0)
+                lines.Add($"Annotations importées : {annotations}");
+        }
+
+        KoboInfoText.Text = string.Join("\n", lines);
+    }
+
+    private static string FormatDuration(int totalSeconds)
+    {
+        var duration = TimeSpan.FromSeconds(totalSeconds);
+        return duration.TotalHours >= 1
+            ? $"{(int)duration.TotalHours} h {duration.Minutes} min"
+            : $"{duration.Minutes} min";
     }
 
     private void SaveButton_Click(object sender, RoutedEventArgs e)

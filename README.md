@@ -119,6 +119,30 @@ même niveau de confidentialité qu'une variable d'environnement Windows.
   métadonnées, résumé et **notes personnelles** éditables avec bouton
   « Enregistrer les notes ». Les notes existent aussi dans la fiche ouvrage
   (champ « Notes », migration SQLite v5).
+- **Synchronisation Kobo (phase lecture seule)** — bouton « 📱 Synchronisation
+  Kobo… » de la sidebar. La liseuse branchée (lecteur contenant
+  `.kobo\KoboReader.sqlite`) est inspectée **en lecture seule** : version du
+  schéma (`DbVersion`), tables/colonnes réellement observées
+  (`PRAGMA table_info`), intégrité, mode journal et fichiers `-wal`/`-shm`.
+  Si le schéma est reconnu, la **progression de lecture, les signets, les
+  annotations et les mots du dictionnaire** sont importés dans la
+  bibliothèque locale (migration SQLite v7) : une progression plus récente
+  n'est jamais écrasée par une plus ancienne ; les annotations sont indexées
+  par `BookmarkID` de la liseuse et ne sont jamais supprimées si un livre est
+  déplacé, renommé ou ré-importé. L'identification locale ↔ liseuse
+  s'appuie sur l'ISBN, puis le nom de fichier (sideloadé), puis titre+auteur
+  normalisés — les correspondances incertaines restent des suggestions
+  affichées, jamais appliquées automatiquement. Bouton « 💾 Sauvegarde
+  vérifiée » : copie datée de `KoboReader.sqlite` (snapshot cohérent géré par
+  SQLite) avec `integrity_check`, dans `Documents\KoboLibrary\KoboBackups`.
+  Un badge ⟳ Kobo (état, périphérique, dernière synchro) s'affiche sur les
+  vignettes synchronisées ; la fiche ouvrage expose la section « KOBO »
+  (état, progression, dernière lecture, annotations). **Aucune écriture sur
+  la liseuse** tant que le rapport technique
+  (`docs/kobo-rapport-schema.md`, schéma réel du 19/12/2026) n'a pas été
+  validé : toute tentative lève `NotSupportedException`. Le schéma réellement
+  observé a été validé sur une Kobo Clara BW (DbVersion 176) : 27 états de
+  lecture importés, base de la liseuse vérifiée inchangée (SHA-256).
 
 ## Limites de ce prototype
 - Les auteurs et séries ne sont pas encore normalisés (texte brut en base),
@@ -130,13 +154,20 @@ même niveau de confidentialité qu'une variable d'environnement Windows.
 - La détection de doublon à l'import compare le contenu aux ouvrages présents
   dans la base : un fichier EPUB laissé sur disque après suppression de son
   enregistrement peut être ré-importé (un nouveau doublon sera alors créé).
-- Aucun accès à la Kobo ni modification de `KoboReader.sqlite` à ce stade.
+- Kobo : lecture seule pour l'instant. L'import de la progression, des
+  signets, des annotations et des mots fonctionne et a été validé sur une
+  Kobo Clara BW réelle (base de la liseuse vérifiée inchangée), mais
+  **aucune écriture** n'est possible tant que le rapport technique
+  (`docs/kobo-rapport-schema.md`) n'est pas validé. La synchronisation ne
+  couvre que la base `.kobo/KoboReader.sqlite` : ni les caches de
+  couvertures (`.kobo-images`), ni l'envoi de livres vers la liseuse.
 - La surveillance d'un dossier ne couvre que son premier niveau (sous-dossiers
   ignorés) ; tout EPUB qui y apparaît est importé, sans filtrage par nom.
 
 ## Prochaines étapes
-1. Implémenter une synchronisation Kobo avec sauvegarde préalable de la base
-   SQLite (`.kobo/KoboReader.sqlite` est critique : sauvegarde datée et
-   vérifiée avant toute écriture, transactions avec rollback, mode diagnostic
-   lecture seule d'abord, schéma réel inspecté plutôt que présumé, respect de
-   l'éjection USB — voir AGENTS.md).
+1. Faire valider le rapport technique du schéma Kobo
+   (`docs/kobo-rapport-schema.md`) par l'utilisateur, puis — et seulement
+   après — activer la phase d'écriture sur la liseuse : sauvegarde datée et
+   vérifiée avant toute écriture, transactions avec rollback, contrôles
+   d'intégrité avant/après, conflits présentés à l'utilisateur
+   (voir AGENTS.md et `Services/Kobo/KoboMetadataSynchronizer.cs`).

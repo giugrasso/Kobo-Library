@@ -48,6 +48,12 @@
                 <TextBlock Text="CHEMIN DU FICHIER" Style="{StaticResource FieldLabel}" Margin="0,14,0,4"/>
                 <TextBlock x:Name="FilePathText" Foreground="{StaticResource MutedBrush}" FontSize="10"
                            TextWrapping="Wrap" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+
+                <!-- Synchronisation Kobo (phase lecture seule) : état, périphérique,
+                     dernière synchro et données de lecture importées. -->
+                <TextBlock Text="KOBO" Style="{StaticResource FieldLabel}" Margin="0,14,0,4"/>
+                <TextBlock x:Name="KoboInfoText" FontSize="11" TextWrapping="Wrap"
+                           ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
             </StackPanel>
 
             <!-- Champs éditables -->

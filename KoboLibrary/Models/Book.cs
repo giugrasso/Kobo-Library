@@ -52,6 +52,24 @@ public sealed class Book : INotifyPropertyChanged
 
     public DateTime DateAdded { get; set; }
 
+    /// <summary>Identifiant du livre sur la liseuse (content.ContentID de
+    /// KoboReader.sqlite, migration v7) — vide tant que le lien n'est pas
+    /// établi. C'est l'identification stable pour la synchronisation.</summary>
+    public string KoboContentId { get; set; } = "";
+
+    /// <summary>État de synchronisation Kobo (migration v7) : « none »
+    /// (non synchronisé), « pending », « syncing », « synced »,
+    /// « synced_warning », « error ». Pilote le badge ⟳ Kobo.</summary>
+    public string KoboSyncState { get; set; } = KoboSyncStates.None;
+
+    /// <summary>Libellé du périphérique sur lequel l'ouvrage a été vu pour
+    /// la dernière fois (migration v7).</summary>
+    public string KoboDeviceLabel { get; set; } = "";
+
+    /// <summary>Horodatage (UTC, format ISO « O ») de la dernière
+    /// synchronisation réussie de cet ouvrage (migration v7).</summary>
+    public string KoboLastSync { get; set; } = "";
+
     private bool _isSelected;
 
     /// <summary>État de sélection dans la vue principale (non persisté).
@@ -79,6 +97,32 @@ public sealed class Book : INotifyPropertyChanged
         string.IsNullOrEmpty(Series)
             ? ""
             : string.IsNullOrEmpty(VolumeNumber) ? Series : $"{Series} #{VolumeNumber}";
+
+    /// <summary>Vrai dès que l'ouvrage porte un état de synchronisation Kobo
+    /// autre que « non synchronisé » — pilote l'affichage du badge ⟳ Kobo.</summary>
+    public bool HasKoboState => KoboSyncState != KoboSyncStates.None;
+
+    /// <summary>Symbole du badge Kobo (voir <see cref="KoboSyncStates.ToSymbol"/>) ;
+    /// vide quand l'état est « non synchronisé » (le badge est alors masqué).</summary>
+    public string KoboBadgeSymbol => KoboSyncStates.ToSymbol(KoboSyncState);
+
+    /// <summary>Infobulle du badge Kobo : état, périphérique, date de dernière
+    /// synchronisation (UTC stockée, affichée en heure locale) et identifiant
+    /// de liseuse.</summary>
+    public string KoboSyncTooltip
+    {
+        get
+        {
+            var lines = new List<string> { $"État : {KoboSyncStates.ToFrench(KoboSyncState)}" };
+            if (!string.IsNullOrEmpty(KoboDeviceLabel))
+                lines.Add($"Périphérique : {KoboDeviceLabel}");
+            if (DateTime.TryParse(KoboLastSync, null, System.Globalization.DateTimeStyles.RoundtripKind, out var when))
+                lines.Add($"Dernière synchronisation : {when.ToLocalTime():dd/MM/yyyy HH:mm}");
+            if (!string.IsNullOrEmpty(KoboContentId))
+                lines.Add($"Identifiant liseuse : {KoboContentId}");
+            return string.Join("\n", lines);
+        }
+    }
 
     public event PropertyChangedEventHandler? PropertyChanged;
 

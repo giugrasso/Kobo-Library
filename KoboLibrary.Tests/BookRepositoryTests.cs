@@ -277,7 +277,7 @@ public class BookRepositoryTests : IDisposable
         using (var command = connection.CreateCommand())
         {
             command.CommandText = "PRAGMA user_version;";
-            Assert.Equal(6L, (long)command.ExecuteScalar()!);
+            Assert.Equal(7L, (long)command.ExecuteScalar()!);
 
             command.CommandText = "PRAGMA table_info(Books);";
             var colonnes = new List<string>();
@@ -289,6 +289,8 @@ public class BookRepositoryTests : IDisposable
             Assert.Contains("notes", colonnes);
             Assert.Contains("metadata_enriched", colonnes);
             Assert.Contains("cover_enriched", colonnes);
+            Assert.Contains("kobo_content_id", colonnes);
+            Assert.Contains("kobo_sync_state", colonnes);
         }
 
         // La base migrée reste utilisable par le dépôt.
@@ -304,7 +306,18 @@ public class BookRepositoryTests : IDisposable
         {
             using var command = connection.CreateCommand();
             command.CommandText = "PRAGMA user_version;";
-            Assert.Equal(6L, (long)command.ExecuteScalar()!);
+            Assert.Equal(7L, (long)command.ExecuteScalar()!);
+
+            // Migration v7 : tables Kobo créées.
+            command.CommandText = "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN " +
+                "('KoboReadingState', 'KoboAnnotations', 'KoboWords', 'KoboSyncHistory') ORDER BY name;";
+            using var reader = command.ExecuteReader();
+            var tables = new List<string>();
+            while (reader.Read())
+                tables.Add(reader.GetString(0));
+            Assert.Equal(
+                ["KoboAnnotations", "KoboReadingState", "KoboSyncHistory", "KoboWords"],
+                tables);
         }
 
         Assert.True(File.Exists(DatabasePath));

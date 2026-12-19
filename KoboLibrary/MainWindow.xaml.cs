@@ -10,6 +10,7 @@ using KoboLibrary.Data;
 using KoboLibrary.Models;
 using KoboLibrary.Services;
 using KoboLibrary.Services.Epub;
+using KoboLibrary.Services.Kobo;
 
 namespace KoboLibrary;
 
@@ -50,6 +51,7 @@ public partial class MainWindow : Window
         LoadPersistedBooks();
         RefreshView();
         RestoreWatchFolder();
+        UpdateDeviceStatus();
     }
 
     protected override void OnClosed(EventArgs e)
@@ -401,6 +403,58 @@ public partial class MainWindow : Window
         window.ShowDialog();
     }
 
+    /// <summary>Ouvre la fenêtre de synchronisation Kobo (diagnostic lecture
+    /// seule + import de la progression). À la fermeture, recharge les ouvrages
+    /// (badges ⟳ Kobo, liens établis) et le panneau d'état de la liseuse.</summary>
+    private void KoboSyncButton_Click(object sender, RoutedEventArgs e)
+    {
+        var window = new KoboSyncWindow(_library) { Owner = this };
+        window.SyncCompleted += ReloadBooksFromLibrary;
+        window.ShowDialog();
+        ReloadBooksFromLibrary();
+        UpdateDeviceStatus();
+    }
+
+    /// <summary>Recharge les ouvrages depuis la base persistée — après une
+    /// synchronisation Kobo, les badges et liens sont posés en base.</summary>
+    private void ReloadBooksFromLibrary()
+    {
+        _selectedBooks.Clear();
+        _selectionAnchor = null;
+        _books.Clear();
+        foreach (var book in _library.Books.GetAll())
+            _books.Add(book);
+        RefreshView();
+    }
+
+    /// <summary>Met à jour le panneau « LISEUSE » de la sidebar : détection
+    /// des périphériques (lecture seule, aucune ouverture de base).</summary>
+    private void UpdateDeviceStatus()
+    {
+        try
+        {
+            var devices = new KoboDeviceDetector().Detect();
+            if (devices.Count > 0)
+            {
+                DeviceStatusTitle.Text = "LISEUSE KOBO CONNECTÉE";
+                DeviceStatusText.Text = devices[0].DisplayLabel;
+                DeviceStatusHint.Text = devices.Count > 1
+                    ? $"{devices.Count} liseuses détectées."
+                    : "Prête pour la synchronisation (phase lecture seule).";
+            }
+            else
+            {
+                DeviceStatusTitle.Text = "LISEUSE KOBO";
+                DeviceStatusText.Text = "Non connectée";
+                DeviceStatusHint.Text = "Branchez votre liseuse pour synchroniser.";
+            }
+        }
+        catch (IOException)
+        {
+            // USB instable pendant l'énumération : on garde le dernier état affiché.
+        }
+    }
+
     /// <summary>Suppression d'un livre : confirmation explicite, seul l'enregistrement
     /// en base est retiré ; les fichiers EPUB et couverture restent sur le disque.</summary>
     private void DeleteBookMenuItem_Click(object sender, RoutedEventArgs e)
@@ -625,6 +679,9 @@ public partial class MainWindow : Window
 
         PreviewMetadataBadge.Visibility = book.MetadataEnriched ? Visibility.Visible : Visibility.Collapsed;
         PreviewCoverBadge.Visibility = book.CoverEnriched ? Visibility.Visible : Visibility.Collapsed;
+        PreviewKoboBadge.Visibility = book.HasKoboState ? Visibility.Visible : Visibility.Collapsed;
+        PreviewKoboBadgeText.Text = $"{book.KoboBadgeSymbol} Kobo — {KoboSyncStates.ToFrench(book.KoboSyncState)}";
+        PreviewKoboBadge.ToolTip = book.KoboSyncTooltip;
 
         PreviewInitialsText.Text = book.Initials;
         // Chargement via flux (jamais par URI : les noms de fichiers contiennent
