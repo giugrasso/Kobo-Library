@@ -142,6 +142,50 @@ public sealed class KoboConnectionManager
         }
     }
 
+    /// <summary>Ouvre la base de la liseuse en <c>ReadWrite</c> SANS ÉCRITURE,
+    /// pour les diagnostics, sauvegardes et vérifications qui ne doivent pas
+    /// laisser de sidecars. Sur une base WAL fermée propre, une connexion
+    /// <c>ReadOnly</c> laisse <c>-wal</c> (0 o) et <c>-shm</c> après fermeture ;
+    /// une connexion <c>ReadWrite</c> sans écriture refermée proprement ne
+    /// laisse aucun sidecar et ne modifie ni le SHA ni le mtime du principal
+    /// (validé par docs/kobo-validation-remplacement.md). Ne JAMAIS exécuter
+    /// d'UPDATE/INSERT/DELETE ni de PRAGMA modifiant sur cette connexion :
+    /// l'écriture de la liseuse passe exclusivement par un fichier de travail
+    /// indépendant (lot A : <see cref="KoboContentWriter"/> ; remplacement
+    /// contrôlé : futur writer de remplacement).</summary>
+    public SqliteConnection OpenForDiagnostics(KoboDeviceInfo device)
+    {
+        EnsureDevicePresent(device);
+
+        var builder = new SqliteConnectionStringBuilder
+        {
+            DataSource = device.DatabasePath,
+            Mode = SqliteOpenMode.ReadWrite,
+            Pooling = false,
+        };
+
+        try
+        {
+            var connection = new SqliteConnection(builder.ToString());
+            connection.Open();
+            connection.DefaultTimeout = WriteBusyTimeoutSeconds;
+            return connection;
+        }
+        catch (SqliteException ex)
+        {
+            throw new KoboDeviceAccessException(
+                $"Ouverture diagnostic de la base de « {device.DisplayLabel} » impossible " +
+                $"({ex.Message}). Opération interrompue ; aucune copie de repli n'est produite.",
+                ex);
+        }
+        catch (IOException ex)
+        {
+            throw new KoboDeviceAccessException(
+                $"Accès diagnostic à la base de « {device.DisplayLabel} » impossible (E/S : {ex.Message}). " +
+                "Opération interrompue.", ex);
+        }
+    }
+
     /// <summary>Lève si le fichier de base a disparu (débranchement, éjection) —
     /// à appeler avant ET après une opération pour interrompre proprement.</summary>
     public void EnsureDevicePresent(KoboDeviceInfo device)

@@ -37,8 +37,10 @@ public sealed record KoboBackupManifest(
 /// liseuse. Règles :
 /// <list type="bullet">
 ///   <item><description>Copie via l'API de sauvegarde SQLite en ligne
-///   (sqlite3_backup) depuis une connexion lecture seule : snapshot cohérent,
-///   fichiers WAL/-shm pris en compte par SQLite — jamais de simple
+///   (sqlite3_backup) depuis une connexion <c>ReadWrite</c> SANS ÉCRITURE :
+///   snapshot cohérent, fichiers WAL pris en compte par SQLite, et aucun
+///   sidecar <c>-wal</c>/<c>-shm</c> laissé sur la source (une connexion
+///   <c>ReadOnly</c> en laisse sur une base WAL) — jamais de simple
 ///   File.Copy du fichier principal seul, ni de copie principale + -wal +
 ///   -shm (aucune garantie de cohérence si la base peut être modifiée
 ///   pendant la copie ; cf. <see cref="KoboConnectionManager"/>).</description></item>
@@ -99,10 +101,12 @@ public sealed class KoboBackupService
             Directory.CreateDirectory(BackupFolder);
             _connections.EnsureDevicePresent(device);
 
-            // Source en lecture seule ; l'API de sauvegarde gère le WAL.
+            // Source en ReadWrite SANS écriture : l'API de sauvegarde gère le
+            // WAL et la fermeture propre ne laisse aucun sidecar -wal/-shm
+            // (une connexion ReadOnly en laisse sur une base WAL).
             // Écriture dans un fichier temporaire d'abord (crash = pas de
             // fichier définitif partiel), puis déplacement atomique.
-            using (var source = _connections.OpenReadOnly(device))
+            using (var source = _connections.OpenForDiagnostics(device))
             using (var destination = new SqliteConnection($"Data Source={tempPath};Pooling=False"))
             {
                 destination.Open();
@@ -112,51 +116,63 @@ public sealed class KoboBackupService
             _connections.EnsureDevicePresent(device);
             File.Move(tempPath, finalPath);
 
-            // Vérification de la copie elle-même : intégrité + table content
-            // lisible + version DbVersion relevée sur la copie.
-            using (var verification = new SqliteConnection($"Data Source={finalPath};Pooling=False;Mode=ReadOnly"))
+            // Vérification de la copie elle-même (ReadWrite sans écriture : ne
+            // laisse aucun sidecar) : intégrité + table content lisible +
+            // version DbVersion relevée sur la copie.
+            bool verifiedOk;
+            string integrityMessage;
+            object? rows;
+            int? dbVersion;
+            using (var verification = OpenLocalForDiagnostics(finalPath))
             {
                 verification.Open();
                 var (ok, message) = KoboConnectionManager.CheckIntegrity(verification);
-                if (!ok)
+                verifiedOk = ok;
+                integrityMessage = message;
+                rows = null;
+                dbVersion = null;
+                if (ok)
                 {
-                    DeleteOwnFiles(tempPath, finalPath);
-                    return new KoboBackupResult(false, null, false,
-                        $"Sauvegarde non vérifiée (intégrité : {message}) — abandonnée, aucune sauvegarde existante n'a été touchée.");
+                    using var command = verification.CreateCommand();
+                    command.CommandText = "SELECT COUNT(*) FROM content;";
+                    rows = command.ExecuteScalar();
+                    dbVersion = ReadDbVersion(verification);
                 }
-
-                using var command = verification.CreateCommand();
-                command.CommandText = "SELECT COUNT(*) FROM content;";
-                var rows = command.ExecuteScalar();
-                var dbVersion = ReadDbVersion(verification);
-
-                // Manifeste : empreinte, taille, date, DbVersion — écrit en
-                // DERNIER et atomiquement (sidecar temporaire puis Move).
-                // En cas d'échec d'écriture du manifeste, la sauvegarde n'est
-                // PAS annoncée comme vérifiée (sans manifeste = non vérifiée).
-                var manifest = new KoboBackupManifest(
-                    Path.GetFileName(finalPath),
-                    ComputeSha256(finalPath),
-                    new FileInfo(finalPath).Length,
-                    DateTime.UtcNow.ToString("O"),
-                    dbVersion ?? 0,
-                    message);
-                try
-                {
-                    WriteManifestAtomically(finalPath, manifest);
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    DeleteOwnFiles(tempPath, finalPath);
-                    return new KoboBackupResult(false, null, false,
-                        $"Copie créée mais manifeste impossible à écrire — sauvegarde non retenue : {ex.Message}");
-                }
-
-                return new KoboBackupResult(true, finalPath, true,
-                    $"Sauvegarde vérifiée : {finalPath} (intégrité ok, table content : {rows} ligne(s), " +
-                    $"DbVersion {dbVersion.ToString() ?? "?"}, SHA-256 {manifest.Sha256[..16]}…).",
-                    manifest.Sha256, manifest.SizeBytes, dbVersion ?? 0);
             }
+
+            if (!verifiedOk)
+            {
+                DeleteOwnFiles(tempPath, finalPath);
+                return new KoboBackupResult(false, null, false,
+                    $"Sauvegarde non vérifiée (intégrité : {integrityMessage}) — abandonnée, aucune sauvegarde existante n'a été touchée.");
+            }
+
+            // Manifeste : empreinte, taille, date, DbVersion — écrit en DERNIER
+            // et atomiquement (sidecar temporaire puis Move). En cas d'échec
+            // d'écriture du manifeste, la sauvegarde n'est PAS annoncée comme
+            // vérifiée (sans manifeste = non vérifiée).
+            var manifest = new KoboBackupManifest(
+                Path.GetFileName(finalPath),
+                ComputeSha256(finalPath),
+                new FileInfo(finalPath).Length,
+                DateTime.UtcNow.ToString("O"),
+                dbVersion ?? 0,
+                integrityMessage);
+            try
+            {
+                WriteManifestAtomically(finalPath, manifest);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                DeleteOwnFiles(tempPath, finalPath);
+                return new KoboBackupResult(false, null, false,
+                    $"Copie créée mais manifeste impossible à écrire — sauvegarde non retenue : {ex.Message}");
+            }
+
+            return new KoboBackupResult(true, finalPath, true,
+                $"Sauvegarde vérifiée : {finalPath} (intégrité ok, table content : {rows} ligne(s), " +
+                $"DbVersion {dbVersion.ToString() ?? "?"}, SHA-256 {manifest.Sha256[..16]}…).",
+                manifest.Sha256, manifest.SizeBytes, dbVersion ?? 0);
         }
         catch (KoboDeviceDisconnectedException ex)
         {
@@ -203,7 +219,9 @@ public sealed class KoboBackupService
 
         try
         {
-            using var connection = new SqliteConnection($"Data Source={backupPath};Pooling=False;Mode=ReadOnly");
+            // ReadWrite sans écriture : refermé proprement, ce diagnostic ne
+            // laisse aucun sidecar -wal/-shm à côté de la sauvegarde.
+            using var connection = OpenLocalForDiagnostics(backupPath);
             connection.Open();
             var (ok, message) = KoboConnectionManager.CheckIntegrity(connection);
             return ok
@@ -236,7 +254,7 @@ public sealed class KoboBackupService
 
         try
         {
-            using (var source = new SqliteConnection($"Data Source={backupPath};Pooling=False;Mode=ReadOnly"))
+            using (var source = OpenLocalForDiagnostics(backupPath))
             {
                 source.Open();
                 using var destination = new SqliteConnection($"Data Source={destinationPath};Pooling=False");
@@ -244,7 +262,8 @@ public sealed class KoboBackupService
                 source.BackupDatabase(destination, "main", "main");
             }
 
-            using (var verification = new SqliteConnection($"Data Source={destinationPath};Pooling=False;Mode=ReadOnly"))
+            // ReadWrite sans écriture : aucun sidecar laissé sur la copie restaurée.
+            using (var verification = OpenLocalForDiagnostics(destinationPath))
             {
                 verification.Open();
                 var (ok, integrityMessage) = KoboConnectionManager.CheckIntegrity(verification);
@@ -306,9 +325,17 @@ public sealed class KoboBackupService
         }
     }
 
+    /// <summary>Connexion locale ReadWrite SANS ÉCRITURE pour les diagnostics et
+    /// vérifications sur les fichiers de sauvegarde/restauration côté PC :
+    /// ne laisse aucun sidecar -wal/-shm après fermeture (contrairement à
+    /// Mode=ReadOnly sur une base WAL).</summary>
+    private static SqliteConnection OpenLocalForDiagnostics(string path) =>
+        new($"Data Source={path};Pooling=False;Mode=ReadWrite");
+
     private static string ComputeSha256(string path)
     {
-        using var stream = File.OpenRead(path);
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete);
         return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
     }
 
@@ -349,9 +376,13 @@ public sealed class KoboBackupService
     /// sauvegarde antérieure.</summary>
     private static void DeleteOwnFiles(string tempPath, string finalPath)
     {
-        DeleteIfOwn(tempPath);
-        DeleteIfOwn(finalPath);
-        DeleteIfOwn(ManifestPathFor(finalPath));
+        foreach (var path in new[]
+                 {
+                     tempPath, tempPath + "-wal", tempPath + "-shm",
+                     finalPath, finalPath + "-wal", finalPath + "-shm",
+                     ManifestPathFor(finalPath),
+                 })
+            DeleteIfOwn(path);
     }
 
     private static void DeleteIfOwn(string path)
