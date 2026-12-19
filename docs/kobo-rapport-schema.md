@@ -32,11 +32,14 @@ Conséquences retenues pour l'implémentation :
   une même famille de colonnes.
 - Base en **WAL avec sidecars présents** : copier uniquement le fichier
   principal ne suffit jamais. `KoboConnectionManager` ouvre la base en
-  `Mode=ReadOnly` + `Pooling=False` ; si l'ouverture échoue alors que des
-  sidecars existent, il copie **principal + -wal + -shm** dans un dossier
-  temporaire et travaille sur la copie. `KoboBackupService` utilise
-  l'API de sauvegarde en ligne de SQLite (`BackupDatabase`, sqlite3_backup)
-  qui produit un snapshot cohérent en gérant lui-même le WAL.
+  `Mode=ReadOnly` + `Pooling=False` ; si l'ouverture échoue, l'opération est
+  **interrompue** (`KoboDeviceAccessException`) — la copie de fichiers
+  (principal + `-wal` + `-shm`) prévue initialement en repli a été
+  **supprimée** : aucune garantie de cohérence si la base peut être modifiée
+  pendant la copie (voir `docs/kobo-rapport-ecriture.md`, point 1).
+  `KoboBackupService` utilise l'API de sauvegarde en ligne de SQLite
+  (`BackupDatabase`, sqlite3_backup) qui produit un snapshot cohérent en
+  gérant lui-même le WAL : seule méthode de snapshot approuvée.
 
 ## 2. Tables observées (extrait pertinent)
 
@@ -96,7 +99,9 @@ Colonnes observées mais non lues : `StartContainerChildIndex`,
 `EndContainerPath`, `EndContainerChildIndex`, `EndOffset`,
 `ExtraAnnotationData`, `Hidden`, `Version`, `Creator`, `UUID`, `UserID`,
 `SyncTime`, `Published`, `ContextString`. `Hidden` notamment : un signet
-masqué sur la liseuse doit rester masqué — à trancher avant toute écriture.
+masqué sur la liseuse doit rester masqué — **tranché depuis** : `Hidden` et
+`VolumeID` sont désormais lus et préservés tels quels
+(`docs/kobo-rapport-ecriture.md`, point 5).
 
 ### 2.3 Table `WordList` — 4 colonnes
 
@@ -114,7 +119,13 @@ Les 4 EPUB sideloadés de l'utilisateur apparaissent dans `content` avec :
 - `ISBN` vide pour les sideloadés (l'ISBN reste donc la piste la plus fiable
   pour les livres achetés, et le nom de fichier pour les sideloadés).
 
-Stratégie d'identification retenue (`KoboBookMatcher`, pur et testé) :
+Stratégie d'identification (`KoboBookMatcher`, pur et testé) — **remplacée
+par la version 2** (`docs/kobo-rapport-ecriture.md`, point 3) : l'identifiant
+Kobo connu n'est jamais relinké, l'ISBN identique des deux côtés = 100, le
+nom de fichier unique = 90, les ISBN différents = « édition différente »
+(suggestion), le titre+auteur normalisés est réduit à une **suggestion**
+(80) sans association automatique, seuil d'auto-lien relevé à 90. La
+description ci-dessous (v1) est conservée pour l'historique :
 
 1. **ISBN identique** (les deux côtés renseignent un ISBN) → lien
    automatique (score 100) ;
@@ -125,8 +136,8 @@ Stratégie d'identification retenue (`KoboBookMatcher`, pur et testé) :
 4. **Titre seul** → suggestion affichée à l'utilisateur (score 50), jamais
    appliquée automatiquement.
 
-L'auto-lien n'intervient que si le meilleur candidat est **unique** et
-≥ 80. Les égalités et les scores faibles sont présentés à l'utilisateur.
+En v1, l'auto-lien n'intervenait que si le meilleur candidat était **unique**
+et ≥ 80. Les égalités et les scores faibles sont présentés à l'utilisateur.
 
 ## 4. Données utilisateur observées (anonymisées)
 
@@ -157,9 +168,9 @@ L'auto-lien n'intervient que si le meilleur candidat est **unique** et
 | Colonne absente ou renommée | Lectures défensives : chaque colonne n'est lue que si `PRAGMA table_info` la confirme |
 | Base verrouillée par le firmware | Ouverture en échec → erreur française claire, aucune écriture tentative |
 | Déconnexion USB en cours d'opération | Vérification de présence avant/après lecture ; tout est lu en mémoire avant toute écriture locale |
-| Copie WAL incohérente | Sauvegarde via sqlite3_backup (snapshot cohérent) ; repli copie complète principal+wal+shm |
+| Copie WAL incohérente | Sauvegarde via sqlite3_backup (snapshot cohérent) ; ouverture en échec = interruption, la copie principal+wal+shm a été supprimée (aucune garantie de cohérence — `docs/kobo-rapport-ecriture.md`, point 1) |
 | Sauvegarde non vérifiée remplaçant une sauvegarde valide | Noms datés uniques jamais écrasés ; `integrity_check` sur la copie ; copie non vérifiée supprimée (seule la sienne) |
-| Écrasement d'une progression plus récente | Upsert « le plus récent gagne » (`device_updated_at` comparé) |
+| Écrasement d'une progression plus récente | Politique de résolution pure (`KoboReadingPolicy`) : aucune écrasure sans règle fiable (dates comparées, formats observés uniquement) ; valeurs conservées en cas de doute, conflit enregistré et présenté — `docs/kobo-rapport-ecriture.md`, point 2 |
 | Perte d'annotations si livre déplacé/renommé/réimporté | Clé = `BookmarkID` de la liseuse, jamais le chemin local ; aucune suppression prévue |
 | Base corrompue | `integrity_check` avant exploitation ; refus d'opération si échec |
 

@@ -126,23 +126,27 @@ même niveau de confidentialité qu'une variable d'environnement Windows.
   (`PRAGMA table_info`), intégrité, mode journal et fichiers `-wal`/`-shm`.
   Si le schéma est reconnu, la **progression de lecture, les signets, les
   annotations et les mots du dictionnaire** sont importés dans la
-  bibliothèque locale (migration SQLite v7) : une progression plus récente
-  n'est jamais écrasée par une plus ancienne ; les annotations sont indexées
-  par `BookmarkID` de la liseuse et ne sont jamais supprimées si un livre est
-  déplacé, renommé ou ré-importé. L'identification locale ↔ liseuse
-  s'appuie sur l'ISBN, puis le nom de fichier (sideloadé), puis titre+auteur
-  normalisés — les correspondances incertaines restent des suggestions
-  affichées, jamais appliquées automatiquement. Bouton « 💾 Sauvegarde
-  vérifiée » : copie datée de `KoboReader.sqlite` (snapshot cohérent géré par
+  bibliothèque locale (migration SQLite v7, enrichie en v8) : une progression
+  n'est jamais écrasée sans règle de résolution fiable (dates comparées,
+  formats observés uniquement ; en cas de doute la valeur stockée est
+  conservée et le conflit présenté à l'utilisateur) ; les annotations sont
+  indexées par `BookmarkID` de la liseuse, préservées avec `Hidden` et
+  `VolumeID`, et ne sont jamais supprimées si un livre est déplacé, renommé
+  ou ré-importé. L'identification locale ↔ liseuse s'appuie sur l'identifiant
+  Kobo connu (jamais relinké), l'ISBN, puis le nom de fichier (sideloadé,
+  `.epub` ou `.kepub.epub`) — titre+auteur et ISBN différents (éditions
+  distinctes) ne produisent que des suggestions affichées, jamais appliquées
+  automatiquement. Bouton « 💾 Sauvegarde vérifiée » : copie datée de
+  `KoboReader.sqlite` (snapshot cohérent géré par
   SQLite) avec `integrity_check`, dans `Documents\KoboLibrary\KoboBackups`.
   Un badge ⟳ Kobo (état, périphérique, dernière synchro) s'affiche sur les
   vignettes synchronisées ; la fiche ouvrage expose la section « KOBO »
   (état, progression, dernière lecture, annotations). **Aucune écriture sur
-  la liseuse** tant que le rapport technique
-  (`docs/kobo-rapport-schema.md`, schéma réel du 19/12/2026) n'a pas été
-  validé : toute tentative lève `NotSupportedException`. Le schéma réellement
-  observé a été validé sur une Kobo Clara BW (DbVersion 176) : 27 états de
-  lecture importés, base de la liseuse vérifiée inchangée (SHA-256).
+  la liseuse** tant que le rapport de préparation de la phase d'écriture
+  (`docs/kobo-rapport-ecriture.md`) n'a pas été validé : toute tentative
+  lève `NotSupportedException`. Le schéma réellement observé a été validé sur
+  une Kobo Clara BW (DbVersion 176) : 27 états de lecture importés, base de
+  la liseuse vérifiée inchangée (SHA-256).
 
 ## Limites de ce prototype
 - Les auteurs et séries ne sont pas encore normalisés (texte brut en base),
@@ -157,17 +161,24 @@ même niveau de confidentialité qu'une variable d'environnement Windows.
 - Kobo : lecture seule pour l'instant. L'import de la progression, des
   signets, des annotations et des mots fonctionne et a été validé sur une
   Kobo Clara BW réelle (base de la liseuse vérifiée inchangée), mais
-  **aucune écriture** n'est possible tant que le rapport technique
-  (`docs/kobo-rapport-schema.md`) n'est pas validé. La synchronisation ne
-  couvre que la base `.kobo/KoboReader.sqlite` : ni les caches de
-  couvertures (`.kobo-images`), ni l'envoi de livres vers la liseuse.
+  **aucune écriture** n'est possible tant que le rapport de préparation de
+  la phase d'écriture (`docs/kobo-rapport-ecriture.md`) n'est pas validé.
+  La synchronisation ne couvre que la base `.kobo/KoboReader.sqlite` : ni
+  les caches de couvertures, ni l'envoi de livres vers la liseuse.
 - La surveillance d'un dossier ne couvre que son premier niveau (sous-dossiers
   ignorés) ; tout EPUB qui y apparaît est importé, sans filtrage par nom.
 
 ## Prochaines étapes
-1. Faire valider le rapport technique du schéma Kobo
-   (`docs/kobo-rapport-schema.md`) par l'utilisateur, puis — et seulement
-   après — activer la phase d'écriture sur la liseuse : sauvegarde datée et
-   vérifiée avant toute écriture, transactions avec rollback, contrôles
-   d'intégrité avant/après, conflits présentés à l'utilisateur
-   (voir AGENTS.md et `Services/Kobo/KoboMetadataSynchronizer.cs`).
+1. Faire valider le rapport de préparation de la phase d'écriture Kobo
+   (`docs/kobo-rapport-ecriture.md`, qui prolonge
+   `docs/kobo-rapport-schema.md`) par l'utilisateur, puis — et seulement
+   après — activer la phase d'écriture sur la liseuse, lot par lot :
+   A (métadonnées bibliographiques), B (couvertures), C (données de
+   lecture). Chaque lot : tests sur une copie de la base réelle d'abord
+   (`Samples/kobo/KoboReader.sqlite`, mode `--copier` du harnais de
+   diagnostic), puis sauvegarde datée et vérifiée avant toute écriture,
+   transactions avec rollback, contrôles d'intégrité avant/après, conflits
+   présentés à l'utilisateur. Les écritures sur les caches de couvertures et
+   la lecture/écriture de ReadStatus restent interdites tant que les
+   observations correspondantes (ReadStatus > 0, chaîne de rafraîchissement
+   des couvertures) n'ont pas été faites sur la vraie liseuse.

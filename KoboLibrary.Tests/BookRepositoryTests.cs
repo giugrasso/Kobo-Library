@@ -277,7 +277,7 @@ public class BookRepositoryTests : IDisposable
         using (var command = connection.CreateCommand())
         {
             command.CommandText = "PRAGMA user_version;";
-            Assert.Equal(7L, (long)command.ExecuteScalar()!);
+            Assert.Equal(8L, (long)command.ExecuteScalar()!);
 
             command.CommandText = "PRAGMA table_info(Books);";
             var colonnes = new List<string>();
@@ -306,18 +306,40 @@ public class BookRepositoryTests : IDisposable
         {
             using var command = connection.CreateCommand();
             command.CommandText = "PRAGMA user_version;";
-            Assert.Equal(7L, (long)command.ExecuteScalar()!);
+            Assert.Equal(8L, (long)command.ExecuteScalar()!);
 
-            // Migration v7 : tables Kobo créées.
+            // Migration v7 : tables Kobo créées ; v8 : table des conflits +
+            // colonnes de résolution (sync_status, conflict_reason, first_seen_at,
+            // hidden, volume_id).
             command.CommandText = "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN " +
-                "('KoboReadingState', 'KoboAnnotations', 'KoboWords', 'KoboSyncHistory') ORDER BY name;";
-            using var reader = command.ExecuteReader();
-            var tables = new List<string>();
-            while (reader.Read())
-                tables.Add(reader.GetString(0));
+                "('KoboReadingState', 'KoboAnnotations', 'KoboWords', 'KoboSyncHistory', 'KoboSyncConflicts') ORDER BY name;";
+            List<string> tables;
+            using (var reader = command.ExecuteReader())
+            {
+                tables = [];
+                while (reader.Read())
+                    tables.Add(reader.GetString(0));
+            }
             Assert.Equal(
-                ["KoboAnnotations", "KoboReadingState", "KoboSyncHistory", "KoboWords"],
+                ["KoboAnnotations", "KoboReadingState", "KoboSyncConflicts", "KoboSyncHistory", "KoboWords"],
                 tables);
+
+            command.CommandText = "PRAGMA table_info(KoboReadingState);";
+            var etatColonnes = new List<string>();
+            using (var colonnesReader = command.ExecuteReader())
+                while (colonnesReader.Read())
+                    etatColonnes.Add(colonnesReader.GetString(1));
+            Assert.Contains("sync_status", etatColonnes);
+            Assert.Contains("conflict_reason", etatColonnes);
+            Assert.Contains("first_seen_at", etatColonnes);
+
+            command.CommandText = "PRAGMA table_info(KoboAnnotations);";
+            var annotationColonnes = new List<string>();
+            using (var colonnesReader = command.ExecuteReader())
+                while (colonnesReader.Read())
+                    annotationColonnes.Add(colonnesReader.GetString(1));
+            Assert.Contains("hidden", annotationColonnes);
+            Assert.Contains("volume_id", annotationColonnes);
         }
 
         Assert.True(File.Exists(DatabasePath));

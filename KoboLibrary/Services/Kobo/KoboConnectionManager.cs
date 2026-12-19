@@ -15,16 +15,47 @@ namespace KoboLibrary.Services.Kobo;
 ///   <item><description>Le périphérique est vérifié présent avant l'ouverture ;
 ///   une IOException en cours de lecture est traduite en
 ///   <see cref="KoboDeviceDisconnectedException"/>.</description></item>
-///   <item><description>Base en mode WAL : si les fichiers -wal/-shm existent et
-///   que l'ouverture lecture seule échoue, repli sur une COPIE complète
-///   (principal + -wal + -shm) dans un dossier temporaire — copier uniquement
-///   le fichier principal serait insuffisant en mode WAL.</description></item>
+///   <item><description>AUCUNE copie de fichiers (principal + -wal + -shm) :
+///   une copie effectuée pendant que la liseuse écrit n'est PAS cohérente,
+///   quel que soit le soin apporté aux fichiers satellites. Si l'ouverture
+///   lecture seule échoue, l'opération est INTERROMPUE
+///   (<see cref="KoboDeviceAccessException"/>). Le seul snapshot fiable est
+///   celui produit par sqlite3_backup (voir <see cref="KoboBackupService"/>).</description></item>
+/// </list>
+///
+/// <para><b>Garanties et limites des méthodes de lecture/snapshot</b> (point 1
+/// de la relecture technique, décembre 2026) :</para>
+/// <list type="table">
+///   <listheader><term>Méthode</term><description>Garantie / limite</description></listheader>
+///   <item><term>Ouverture directe Mode=ReadOnly</term>
+///     <description>Garantie : SQLite lit la base TELLE QU'ELLE EST à l'instant
+///     de l'ouverture, en appliquant elle-même le WAL (les pages non
+///     checkpointées sont lues depuis -wal). Limite : si la liseuse écrit
+///     PENDANT la lecture, les pages lues peuvent mélanger deux états ;
+///     l'USB d'une liseuse Kobo peut en outre refuser l'ouverture lecture
+///     seule quand -wal/-shm sont présents et verrouillés. Dans ce cas :
+///     interruption, jamais de repli par copie de fichiers.</description></item>
+///   <item><term>sqlite3_backup (API BackupDatabase)</term>
+///     <description>Garantie : snapshot COHÉRENT de la base source, WAL pris
+///     en compte par SQLite elle-même, copie page à page sous contrôle ;
+///     c'est la SEULE méthode de snapshot approuvée (sauvegardes datées et
+///     vérifiées par <see cref="KoboBackupService"/>). Limite : suppose que
+///     la connexion source puisse s'ouvrir — si l'ouverture échoue, le
+///     snapshot est impossible et l'opération est interrompue.</description></item>
+///   <item><term>Copie File.Copy de principal + -wal + -shm</term>
+///     <description>REFUSÉE (supprimée de ce module) : aucune garantie de
+///     cohérence si la base peut être modifiée pendant la copie — les trois
+///     fichiers ne sont pas figés atomiquement, un checkpoint concurrent
+///     pendant la copie produit un état impossible à réparer. Ne jamais
+///     réintroduire.</description></item>
 /// </list>
 /// </summary>
 public sealed class KoboConnectionManager
 {
     /// <summary>Ouvre la base de la liseuse en lecture seule. Lève
-    /// <see cref="KoboDeviceDisconnectedException"/> si le fichier a disparu.</summary>
+    /// <see cref="KoboDeviceDisconnectedException"/> si le fichier a disparu,
+    /// <see cref="KoboDeviceAccessException"/> si l'ouverture échoue (aucune
+    /// copie de repli n'est produite — voir la documentation de classe).</summary>
     public SqliteConnection OpenReadOnly(KoboDeviceInfo device)
     {
         EnsureDevicePresent(device);
@@ -42,12 +73,20 @@ public sealed class KoboConnectionManager
             connection.Open();
             return connection;
         }
-        catch (SqliteException) when (HasWalSidecars(device))
+        catch (SqliteException ex)
         {
-            // WAL avec -wal/-shm présents : l'ouverture lecture seule directe
-            // peut échouer (SQLite ne peut pas recoverer en lecture seule).
-            // Repli : copie complète et cohérente dans un dossier temporaire.
-            return OpenWorkingCopy(device);
+            throw new KoboDeviceAccessException(
+                $"Ouverture lecture seule de la base de « {device.DisplayLabel} » impossible " +
+                $"({ex.Message}). Aucune copie de repli n'est produite : une copie de fichiers " +
+                "pendant que la liseuse écrit ne serait pas cohérente. Opération interrompue ; " +
+                "utilisez une sauvegarde vérifiée (sqlite3_backup) si un snapshot est nécessaire.",
+                ex);
+        }
+        catch (IOException ex)
+        {
+            throw new KoboDeviceAccessException(
+                $"Accès à la base de « {device.DisplayLabel} » impossible (E/S : {ex.Message}). " +
+                "Opération interrompue.", ex);
         }
     }
 
@@ -70,47 +109,5 @@ public sealed class KoboConnectionManager
         command.CommandText = "PRAGMA integrity_check;";
         var result = command.ExecuteScalar()?.ToString() ?? "";
         return (result.Equals("ok", StringComparison.OrdinalIgnoreCase), result);
-    }
-
-    private static bool HasWalSidecars(KoboDeviceInfo device) =>
-        File.Exists(device.DatabasePath + "-wal") || File.Exists(device.DatabasePath + "-shm");
-
-    /// <summary>Copie principale + -wal + -shm vers un dossier temporaire puis
-    /// ouvre la copie en lecture seule. La copie est jetée par l'appelant
-    /// (Dispose de la connexion + suppression best effort du dossier).</summary>
-    private static SqliteConnection OpenWorkingCopy(KoboDeviceInfo device)
-    {
-        var copyDirectory = Path.Combine(Path.GetTempPath(), "KoboLibrary-ro-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(copyDirectory);
-        var copyPath = Path.Combine(copyDirectory, "KoboReader.sqlite");
-
-        // Copie avec deux tentatives : l'USB peut être brièvement instable.
-        for (var attempt = 1; ; attempt++)
-        {
-            try
-            {
-                File.Copy(device.DatabasePath, copyPath, overwrite: true);
-                foreach (var suffix in new[] { "-wal", "-shm" })
-                {
-                    var sidecar = device.DatabasePath + suffix;
-                    if (File.Exists(sidecar))
-                        File.Copy(sidecar, copyPath + suffix, overwrite: true);
-                }
-                break;
-            }
-            catch (IOException) when (attempt < 2)
-            {
-                Thread.Sleep(250);
-            }
-        }
-
-        var connection = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = copyPath,
-            Mode = SqliteOpenMode.ReadOnly,
-            Pooling = false,
-        }.ToString());
-        connection.Open();
-        return connection;
     }
 }

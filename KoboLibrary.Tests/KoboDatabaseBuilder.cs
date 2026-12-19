@@ -73,6 +73,7 @@ public sealed class KoboDatabaseBuilder : IDisposable
             ("StartOffset", "INTEGER"),
             ("DateCreated", "TEXT"),
             ("DateModified", "TEXT"),
+            ("Hidden", "INTEGER"),
         ]),
         ("WordList",
         [
@@ -185,7 +186,10 @@ public sealed class KoboDatabaseBuilder : IDisposable
         command.ExecuteNonQuery();
     }
 
-    /// <summary>Ajoute un signet/surlignage dans Bookmark.</summary>
+    /// <summary>Ajoute un signet/surlignage dans Bookmark. <paramref name="hidden"/>
+    /// reproduit un signet masqué sur la liseuse (colonne observée Hidden) ;
+    /// <paramref name="volumeId"/> permet de tester la conservation de
+    /// VolumeID distinct du ContentID.</summary>
     public void AddBookmark(
         string bookmarkId,
         string contentId,
@@ -193,27 +197,37 @@ public sealed class KoboDatabaseBuilder : IDisposable
         string text = "texte cités",
         string annotation = "note de l'utilisateur",
         string dateCreated = "2026-12-01 10:00:00",
-        string dateModified = "2026-12-01 10:00:00")
+        string dateModified = "2026-12-01 10:00:00",
+        int hidden = 0,
+        string? volumeId = null)
     {
         EnsureSchema();
         using var connection = OpenWrite();
+
+        // Ajout défensif : la colonne Hidden n'existe que si le schéma la contient.
+        var hasHidden = HasColumn(connection, "Bookmark", "Hidden");
+        var columns = "BookmarkID, VolumeID, ContentID, Type, Text, Annotation, " +
+                      "Color, ChapterProgress, StartContainerPath, StartOffset, DateCreated, DateModified";
+        var values = "$id, $volumeId, $contentId, $type, $text, $annotation, " +
+                     "3, 0.5, '/mnt/onboard/book.xhtml', 42, $created, $modified";
+        if (hasHidden)
+        {
+            columns += ", Hidden";
+            values += ", $hidden";
+        }
+
         using var command = connection.CreateCommand();
-        command.CommandText = """
-            INSERT INTO Bookmark (BookmarkID, VolumeID, ContentID, Type, Text, Annotation,
-                                  Color, ChapterProgress, StartContainerPath, StartOffset,
-                                  DateCreated, DateModified)
-            VALUES ($id, $volumeId, $contentId, $type, $text, $annotation,
-                    3, 0.5, '/mnt/onboard/book.xhtml', 42,
-                    $created, $modified);
-            """;
+        command.CommandText = $"INSERT INTO Bookmark ({columns}) VALUES ({values});";
         command.Parameters.AddWithValue("$id", bookmarkId);
-        command.Parameters.AddWithValue("$volumeId", contentId);
+        command.Parameters.AddWithValue("$volumeId", volumeId ?? contentId);
         command.Parameters.AddWithValue("$contentId", contentId);
         command.Parameters.AddWithValue("$type", kind);
         command.Parameters.AddWithValue("$text", text);
         command.Parameters.AddWithValue("$annotation", annotation);
         command.Parameters.AddWithValue("$created", dateCreated);
         command.Parameters.AddWithValue("$modified", dateModified);
+        if (hasHidden)
+            command.Parameters.AddWithValue("$hidden", hidden);
         command.ExecuteNonQuery();
     }
 

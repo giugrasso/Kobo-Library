@@ -285,7 +285,58 @@ public sealed class LibraryDatabase
             }
         }
 
-        // Étapes futures : if (version < 8) { ... } avec incrémentation de user_version.
+        if (version < 8)
+        {
+            using var transaction = connection.BeginTransaction();
+            try
+            {
+                using var command = connection.CreateCommand();
+                command.Transaction = transaction;
+                // Renforcement après relecture technique de la phase d'écriture
+                // (décembre 2026) :
+                // - état de lecture : résolution locale/liseuse explicite
+                //   (un conflit n'est jamais résolu silencieusement), provenance
+                //   et première détection ;
+                // - annotations : préservation de Hidden et VolumeID (table
+                //   Bookmark de la liseuse) ;
+                // - table des conflits détectés : présentés à l'utilisateur,
+                //   jamais résolus automatiquement.
+                command.CommandText = """
+                    ALTER TABLE KoboReadingState ADD COLUMN sync_status TEXT NOT NULL DEFAULT 'synced';
+                    ALTER TABLE KoboReadingState ADD COLUMN conflict_reason TEXT NOT NULL DEFAULT '';
+                    ALTER TABLE KoboReadingState ADD COLUMN first_seen_at TEXT NOT NULL DEFAULT '';
+
+                    ALTER TABLE KoboAnnotations ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
+                    ALTER TABLE KoboAnnotations ADD COLUMN volume_id TEXT NOT NULL DEFAULT '';
+
+                    CREATE TABLE IF NOT EXISTS KoboSyncConflicts (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        content_id TEXT NOT NULL DEFAULT '',
+                        book_id INTEGER NOT NULL DEFAULT 0,
+                        kind TEXT NOT NULL DEFAULT '',
+                        title TEXT NOT NULL DEFAULT '',
+                        local_value TEXT NOT NULL DEFAULT '',
+                        device_value TEXT NOT NULL DEFAULT '',
+                        local_date TEXT NOT NULL DEFAULT '',
+                        device_date TEXT NOT NULL DEFAULT '',
+                        reason TEXT NOT NULL DEFAULT '',
+                        detected_at TEXT NOT NULL DEFAULT '',
+                        resolved INTEGER NOT NULL DEFAULT 0
+                    );
+                    """;
+                command.ExecuteNonQuery();
+
+                SetUserVersion(connection, transaction, 8);
+                transaction.Commit();
+            }
+            catch
+            {
+                transaction.Rollback();
+                throw;
+            }
+        }
+
+        // Étapes futures : if (version < 9) { ... } avec incrémentation de user_version.
     }
 
     private static int ReadUserVersion(SqliteConnection connection)

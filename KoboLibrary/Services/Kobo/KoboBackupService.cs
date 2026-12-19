@@ -15,13 +15,19 @@ public sealed record KoboBackupResult(bool Success, string? BackupPath, bool Ver
 ///   <item><description>Copie via l'API de sauvegarde SQLite en ligne
 ///   (sqlite3_backup) depuis une connexion lecture seule : snapshot cohérent,
 ///   fichiers WAL/-shm pris en compte par SQLite — jamais de simple
-///   File.Copy du fichier principal seul.</description></item>
+///   File.Copy du fichier principal seul, ni de copie principale + -wal +
+///   -shm (aucune garantie de cohérence si la base peut être modifiée
+///   pendant la copie ; cf. <see cref="KoboConnectionManager"/>).</description></item>
 ///   <item><description>Nom daté unique : une sauvegarde valide n'est jamais
 ///   écrasée ni remplacée par une autre.</description></item>
 ///   <item><description>La copie est vérifiée (PRAGMA integrity_check ouvert
 ///   sur la copie) avant d'être annoncée comme exploitable ; une copie non
 ///   vérifiée est supprimée (seule la copie qu'on vient de créer) et le
 ///   résultat est un échec.</description></item>
+///   <item><description>Si aucun snapshot fiable ne peut être produit
+///   (ouverture source impossible — <see cref="KoboDeviceAccessException"/>),
+///   l'opération est INTERROMPUE : aucune sauvegarde partielle n'est
+///   annoncée comme valide.</description></item>
 /// </list>
 /// </summary>
 public sealed class KoboBackupService
@@ -86,6 +92,12 @@ public sealed class KoboBackupService
         {
             DeleteOwnBackup(backupPath);
             return new KoboBackupResult(false, null, false, $"Liseuse déconnectée pendant la sauvegarde : {ex.Message}");
+        }
+        catch (KoboDeviceAccessException ex)
+        {
+            DeleteOwnBackup(backupPath);
+            return new KoboBackupResult(false, null, false,
+                $"Aucun snapshot fiable possible — sauvegarde interrompue : {ex.Message}");
         }
         catch (IOException ex)
         {

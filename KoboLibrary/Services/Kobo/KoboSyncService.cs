@@ -4,13 +4,16 @@ using KoboLibrary.Models;
 namespace KoboLibrary.Services.Kobo;
 
 /// <summary>Résultat d'une opération de synchronisation (diagnostic + import
-/// des données de lecture, phase lecture seule).</summary>
+/// des données de lecture, phase lecture seule). <see cref="Conflicts"/>
+/// décrit en français les conflits détectés — jamais résolus
+/// automatiquement, présentés à l'utilisateur.</summary>
 public sealed record KoboSyncResult(
     bool Success,
     KoboDeviceInfo? Device,
     KoboSchemaReport? Schema,
     KoboSchemaAssessment? Assessment,
     KoboImportReport? Import,
+    IReadOnlyList<string> Conflicts,
     string Message);
 
 /// <summary>
@@ -75,29 +78,46 @@ public sealed class KoboSyncService
             {
                 var message = $"Contrôle d'intégrité en échec ({schema.IntegrityMessage}) — opération refusée, aucune écriture n'est possible sur cette base.";
                 _history.AddEntry(device.DisplayLabel, "diagnostic", "error", startedAt, DateTime.UtcNow.ToString("O"), message);
-                return new KoboSyncResult(false, device, schema, assessment, null, message);
+                return new KoboSyncResult(false, device, schema, assessment, null, Array.Empty<string>(), message);
             }
 
             if (assessment.Status == KoboSchemaStatus.Unknown || assessment.Status == KoboSchemaStatus.Incompatible)
             {
                 _history.AddEntry(device.DisplayLabel, "diagnostic", "error", startedAt, DateTime.UtcNow.ToString("O"), assessment.Explanation);
-                return new KoboSyncResult(false, device, schema, assessment, null, assessment.Explanation);
+                return new KoboSyncResult(false, device, schema, assessment, null, Array.Empty<string>(), assessment.Explanation);
             }
 
             var import = _importer.Import(device, schema, _local, _library.Books.GetAll());
             var now = DateTime.UtcNow.ToString("O");
+            var conflictMessages = new List<string>(import.Conflicts);
 
             // État de synchronisation des ouvrages liés (badge ⟳ Kobo).
+            // L'identifiant Kobo connu est JAMAIS relinké : un identifiant
+            // différent proposé = conflit de lien, présenté à l'utilisateur —
+            // la valeur existante est conservée.
             var warnings = import.Warnings.Count;
             foreach (var book in _library.Books.GetAll())
             {
                 if (import.AutoLinks.TryGetValue(book.Id, out var contentId))
                 {
+                    if (!string.IsNullOrWhiteSpace(book.KoboContentId) &&
+                        !string.Equals(book.KoboContentId, contentId, StringComparison.Ordinal))
+                    {
+                        var reason = $"un identifiant Kobo différent est déjà connu pour cet ouvrage " +
+                            $"({book.KoboContentId}) — lien conservé, association à vérifier";
+                        _local.RecordConflict(new KoboSyncConflict(
+                            0, contentId, book.Id, KoboConflictKinds.Link, book.Title,
+                            book.KoboContentId, contentId, "", "", reason, now, Resolved: false));
+                        conflictMessages.Add($"« {book.Title} » : {reason}.");
+                        continue;
+                    }
+
+                    var hasIssues = warnings > 0 || conflictMessages.Count > 0;
                     _local.SetBookKoboInfo(book.Id, contentId,
-                        warnings > 0 ? KoboSyncStates.SyncedWithWarning : KoboSyncStates.Synced,
+                        hasIssues ? KoboSyncStates.SyncedWithWarning : KoboSyncStates.Synced,
                         device.DisplayLabel, now);
                     book.KoboContentId = contentId;
-                    book.KoboSyncState = warnings > 0 ? KoboSyncStates.SyncedWithWarning : KoboSyncStates.Synced;
+                    book.KoboSyncState = hasIssues ? KoboSyncStates.SyncedWithWarning : KoboSyncStates.Synced;
                     book.KoboDeviceLabel = device.DisplayLabel;
                     book.KoboLastSync = now;
                 }
@@ -110,22 +130,29 @@ public sealed class KoboSyncService
                 $"{import.AutoLinks.Count} lien(s) automatique(s), {import.Suggestions.Count} suggestion(s).";
             if (warnings > 0)
                 details += " Avertissements : " + string.Join(" ; ", import.Warnings);
+            if (conflictMessages.Count > 0)
+                details += " Conflits : " + string.Join(" ; ", conflictMessages);
 
             _history.AddEntry(device.DisplayLabel, "diagnostic+import",
-                warnings > 0 ? "warning" : "success", startedAt, now, details);
+                warnings > 0 || conflictMessages.Count > 0 ? "warning" : "success", startedAt, now, details);
 
-            return new KoboSyncResult(true, device, schema, assessment, import, details);
+            return new KoboSyncResult(true, device, schema, assessment, import, conflictMessages, details);
         }
         catch (KoboDeviceDisconnectedException ex)
         {
             _history.AddEntry(device.DisplayLabel, "diagnostic", "error", startedAt, DateTime.UtcNow.ToString("O"), ex.Message);
-            return new KoboSyncResult(false, device, null, null, null, ex.Message);
+            return new KoboSyncResult(false, device, null, null, null, Array.Empty<string>(), ex.Message);
+        }
+        catch (KoboDeviceAccessException ex)
+        {
+            _history.AddEntry(device.DisplayLabel, "diagnostic", "error", startedAt, DateTime.UtcNow.ToString("O"), ex.Message);
+            return new KoboSyncResult(false, device, null, null, null, Array.Empty<string>(), ex.Message);
         }
         catch (Exception ex)
         {
             var message = $"Échec du diagnostic : {ex.Message}";
             _history.AddEntry(device.DisplayLabel, "diagnostic", "error", startedAt, DateTime.UtcNow.ToString("O"), message);
-            return new KoboSyncResult(false, device, null, null, null, message);
+            return new KoboSyncResult(false, device, null, null, null, Array.Empty<string>(), message);
         }
     }
 

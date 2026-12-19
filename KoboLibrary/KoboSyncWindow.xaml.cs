@@ -132,6 +132,11 @@ public partial class KoboSyncWindow : Window
             foreach (var warning in import.Warnings)
                 ResultText.Text += $"\n⚠ {warning}";
 
+            // Conflits détectés (jamais résolus automatiquement — aucune
+            // valeur n'a été écrasée sans règle de résolution fiable).
+            foreach (var conflict in result.Conflicts)
+                ResultText.Text += $"\n⚖ Conflit — {conflict}";
+
             // Suggestions d'association incertaines (jamais appliquées automatiquement).
             SuggestionsList.Items.Clear();
             foreach (var suggestion in import.Suggestions)

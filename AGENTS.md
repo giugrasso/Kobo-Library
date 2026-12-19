@@ -19,9 +19,12 @@ non testée sur une vraie Clara BW ne doit pas être présentée comme disponibl
 - Projet de tests `KoboLibrary.Tests` (xunit) : couvre `EpubService` et
   `LibraryService` avec des EPUB fabriqués en mémoire (`EpubBuilder`), aucune
   fixture binaire ; le module Kobo est couvert par `KoboSyncTests` +
-  `KoboBookMatcherTests` sur des bases synthétiques
-  (`KoboDatabaseBuilder`, schéma de la famille `kobo-content-v176` observé
-  le 19/12/2026, anonymisé — aucune fixture binaire réelle non plus).
+  `KoboBookMatcherTests` + `KoboReadingPolicyTests` sur des bases
+  synthétiques (`KoboDatabaseBuilder`, schéma de la famille
+  `kobo-content-v176` observé le 19/12/2026, anonymisé — aucune fixture
+  binaire réelle non plus) et par `KoboRealDatabaseTests` sur une copie de
+  la vraie base dans `Samples/kobo/KoboReader.sqlite` (ignoré par Git, copié
+  via sqlite3_backup vérifié ; le test passe silencieusement si absente).
   Pas de CI, pas de `opencode.json`.
 - Dossier `Samples/` à la racine : EPUB réels pour tests manuels, **ignoré par
   Git** (seul son README est suivi). `SamplesEpubTests` les lit automatiquement
@@ -48,23 +51,34 @@ non testée sur une vraie Clara BW ne doit pas être présentée comme disponibl
   `KoboSyncWindow` (synchronisation Kobo, lecture seule) et
   `Converters/CoverPathToImageConverter.cs`. Ne pas inventer de couches
   absentes.
-- Module Kobo (`Services/Kobo/`, 12 fichiers) : `KoboDeviceDetector`
+- Module Kobo (`Services/Kobo/`, 14 fichiers) : `KoboDeviceDetector`
   (dossiers amovibles contenant `.kobo\KoboReader.sqlite`),
-  `KoboConnectionManager` (ouverture `ReadOnly` + `Pooling=False`, repli
-  copie principal+`-wal`+`-shm` si ouverture impossible),
+  `KoboConnectionManager` (ouverture `ReadOnly` + `Pooling=False` ;
+  **aucune copie de repli** principal+`-wal`+`-shm` — supprimée, aucune
+  garantie de cohérence ; échec d'ouverture = `KoboDeviceAccessException`,
+  opération interrompue),
   `KoboDatabaseInspector` (schéma réel : `PRAGMA table_info`, `DbVersion`,
   intégrité, sidecars), `KoboSchemaAdapter` (familles de schéma,
   `Known`/`Incompatible`/`Unknown`), `KoboBackupService` (copie datée via
-  `BackupDatabase` + `integrity_check`), `KoboBookMatcher` (identification
-  pure : ISBN → nom de fichier sideloadé → titre+auteur → suggestion),
-  `KoboSyncRepository`/`KoboSyncHistoryService` (table locale, migration v7),
+  `BackupDatabase` + `integrity_check` — seule méthode de snapshot
+  approuvée), `KoboBookMatcher` v2 (identification pure : identifiant Kobo
+  connu jamais relinké, ISBN identique = 100, nom de fichier unique = 90,
+  ISBN différents = suggestion « édition différente », titre+auteur =
+  suggestion 80 ; seuil d'auto-lien 90 ; `.epub` et `.kepub.epub` des deux
+  côtés), `KoboReadingPolicy` (politique PURE de résolution des conflits :
+  aucune écrasure sans règle fiable, formats d'horodatages observés
+  uniquement, cohérence ReadStatus ↔ progression signalée jamais corrigée),
+  `KoboSyncRepository`/`KoboSyncHistoryService` (tables locales, migrations
+  v7+v8, table `KoboSyncConflicts`),
   `KoboReadingDataImporter` (lectures défensives colonnes observées
-  uniquement), `KoboSyncService` (orchestration, ne lève jamais). L'UI ne
-  fait jamais de SQL sur la base de la liseuse. **Phase lecture seule :
+  uniquement, `Hidden`/`VolumeID` préservés, aucun DELETE),
+  `KoboSyncService` (orchestration, ne lève jamais, garde de conservation du
+  lien Kobo connu, conflits dans `KoboSyncResult.Conflicts`). L'UI ne fait
+  jamais de SQL sur la base de la liseuse. **Phase lecture seule :
   `DeviceWritesAllowed` est toujours `false` et
   `KoboMetadataSynchronizer.Push`/`KoboCoverSynchronizer.Push` lèvent
   `NotSupportedException`** — n'activer aucune écriture tant que
-  `docs/kobo-rapport-schema.md` n'est pas validé par l'utilisateur.
+  `docs/kobo-rapport-ecriture.md` n'est pas validé par l'utilisateur.
 - Racine de bibliothèque codée en dur dans `LibraryService.LibraryRoot`
   (`Documents\KoboLibrary`), créée au constructeur du service ; le
   constructeur accepte une racine optionnelle (utilisée par les tests).
@@ -150,7 +164,9 @@ désactiver le nullable pour les faire disparaître.
   `Settings`, v4 colonne `content_hash`, v5 colonne `notes`, v6 drapeaux
   `metadata_enriched`/`cover_enriched`, v7 colonnes Kobo `kobo_content_id`/
   `kobo_sync_state`/`kobo_device_label`/`kobo_last_sync` + tables
-  `KoboReadingState`/`KoboAnnotations`/`KoboWords`/`KoboSyncHistory`). Toute
+  `KoboReadingState`/`KoboAnnotations`/`KoboWords`/`KoboSyncHistory`, v8
+  colonnes de résolution `sync_status`/`conflict_reason`/`first_seen_at` +
+  `hidden`/`volume_id` + table `KoboSyncConflicts`). Toute
   nouvelle table ou colonne passe par une migration incrémentale — ne jamais
   `ALTER`/`CREATE` hors `Migrate`, et mettre à jour les assertions de version
   dans `BookRepositoryTests`/`SettingsRepositoryTests`. Chaque bloc de
@@ -226,6 +242,25 @@ désactiver le nullable pour les faire disparaître.
   `AddBook`/`AddBookmark`/`AddWord` AVANT `Build()` ; sans paresse,
   « no such table: content ». `Lock()` garde une transaction EXCLUSIVE
   ouverte jusqu'au Dispose du retour.
+- Kobo — ne JAMAIS réutiliser une `SqliteCommand` déjà exécutée avec des
+  paramètres liés : la réutilisation transporterait leurs valeurs (doublons)
+  et Microsoft.Data.Sqlite lève « Must add values for the following
+  parameters: » (liste vide, message trompeur — vérifié en reproduction
+  hors application). Toujours créer une commande neuve
+  (`KoboSyncRepository.ResolveConflicts` en est la cause corrigée).
+- Kobo — la copie de fichiers principal+`-wal`+`-shm` comme repli de
+  lecture a été SUPPRIMÉE de `KoboConnectionManager` (décembre 2026, point 1
+  de la relecture technique) : aucune garantie de cohérence si la liseuse
+  écrit pendant la copie. Ne jamais la réintroduire ; échec d'ouverture =
+  `KoboDeviceAccessException`, opération interrompue. Seul sqlite3_backup
+  (`KoboBackupService`) produit un snapshot fiable.
+- Kobo — ReadStatus : SEULE la valeur 0 a été observée sur la vraie base
+  (livres non lus). Aucune table de correspondance n'est inventée ; la
+  cohérence ReadStatus ↔ `___PercentRead` n'est que signalée
+  (`KoboReadingPolicy.CheckCoherence`), jamais corrigée. L'écriture de
+  ReadStatus (lot C) reste interdite tant que d'autres valeurs n'ont pas
+  été observées (harnais `kobo-diag`, étude ReadStatus, à rejouer à la
+  prochaine connexion de la liseuse).
 - PowerShell : `Get-Content -Raw`/`Set-Content` sans `-Encoding UTF8`
   corrompent les accents des fichiers sources (caractères parasites
   observés dans du texte français). Toujours `-Encoding UTF8` ou passer par
@@ -245,8 +280,10 @@ désactiver le nullable pour les faire disparaître.
   présumer un format, respecter l'éjection USB. **La phase lecture seule est
   implémentée et validée sur une Clara BW réelle (base de la liseuse
   vérifiée inchangée, SHA-256) ; les écritures restent interdites
-  (`NotSupportedException`) tant que `docs/kobo-rapport-schema.md` n'est pas
-  validé par l'utilisateur.**
+  (`NotSupportedException`) tant que `docs/kobo-rapport-ecriture.md`
+  (préparation des lots d'écriture A/B/C) n'est pas validé par
+  l'utilisateur.** Aucune écriture sur les caches de couvertures ni sur
+  ReadStatus avant observations complètes sur la vraie liseuse.
 - Prévoir MVVM quand la logique grandit : les ViewModels ne doivent pas accéder
   directement à SQLite ou aux API réseau.
 
@@ -285,7 +322,19 @@ schéma réel inspecté sur la Clara BW de l'utilisateur (DbVersion 176,
 famille `kobo-content-v176`), rapport technique dans
 `docs/kobo-rapport-schema.md`, validation réelle bout en bout réussie
 (27 états de lecture importés, base de la liseuse vérifiée inchangée par
-SHA-256). 161 tests.
+SHA-256). Étape 6 bis : préparation de la phase d'écriture après relecture
+technique en 7 points (décembre 2026) — migration v8 (résolution de
+conflits : `sync_status`/`conflict_reason`/`first_seen_at`,
+`hidden`/`volume_id`, table `KoboSyncConflicts`), politique pure
+`KoboReadingPolicy` (aucune écrasure sans règle fiable, horodatages observés
+uniquement, cohérence signalée jamais corrigée), matcher v2 (identifiant Kobo
+connu jamais relinké, seuil 90, `.epub`/`.kepub.epub`, collisions),
+suppression de la copie de repli principal+`-wal`+`-shm`
+(`KoboDeviceAccessException`), préservation `Hidden`/`VolumeID` des
+annotations (aucun DELETE), étude ReadStatus/couvertures dans le harnais
+`kobo-diag` (hors dépôt, mode `--copier` → `Samples/kobo/`), rapport
+`docs/kobo-rapport-ecriture.md` (lots A/B/C, risques résiduels). 196 tests.
 Voir « Prochaines étapes » du `README.md` : ne reste que la phase
 d'écriture sur la liseuse — à n'activer qu'après validation du rapport
-technique par l'utilisateur (ne pas la traiter comme déjà faite).
+`docs/kobo-rapport-ecriture.md` par l'utilisateur (ne pas la traiter comme
+déjà faite).

@@ -2,14 +2,18 @@ using KoboLibrary.Models;
 
 namespace KoboLibrary.Services.Kobo;
 
-/// <summary>Résultat d'un import des données de lecture de la liseuse.</summary>
+/// <summary>Résultat d'un import des données de lecture de la liseuse.
+/// <see cref="Conflicts"/> décrit en français les conflits détectés (aucune
+/// valeur n'est écrasée sans règle de résolution fiable — ils sont présentés
+/// à l'utilisateur).</summary>
 public sealed record KoboImportReport(
     int ReadingStates,
     int Annotations,
     int Words,
     IReadOnlyDictionary<long, string> AutoLinks,
     IReadOnlyList<KoboMatchSuggestion> Suggestions,
-    IReadOnlyList<string> Warnings);
+    IReadOnlyList<string> Warnings,
+    IReadOnlyList<string> Conflicts);
 
 /// <summary>
 /// Importe DEpuis la liseuse (lecture seule) : état de lecture (progression,
@@ -64,11 +68,12 @@ public sealed class KoboReadingDataImporter
         var stateCount = 0;
         var annotationCount = 0;
         var wordCount = 0;
+        var conflicts = new List<string>();
 
         foreach (var reading in deviceReadings)
         {
             var bookId = MatchBookId(autoLinks, reading.ContentId);
-            local.UpsertReadingState(new KoboReadingState(
+            var (decision, reason) = local.ImportReadingState(new KoboReadingState(
                 reading.ContentId,
                 bookId,
                 reading.Title,
@@ -82,13 +87,28 @@ public sealed class KoboReadingDataImporter
                 reading.ParagraphOffset,
                 reading.WordOffset,
                 DeviceUpdatedAt(reading),
-                now));
+                now), device.DisplayLabel);
+
+            if (decision != KoboImportDecision.Applied && !string.IsNullOrEmpty(reason))
+                conflicts.Add($"« {reading.Title} » : {reason}.");
+
+            // Cohérence ReadStatus ↔ ___PercentRead : signalée, jamais corrigée.
+            var coherence = KoboReadingPolicy.CheckCoherence(reading.PercentRead, reading.ReadStatus);
+            if (coherence is not null)
+            {
+                warnings.Add($"« {reading.Title} » : {coherence}");
+                local.RecordConflict(new KoboSyncConflict(
+                    0, reading.ContentId, bookId, KoboConflictKinds.Coherence, reading.Title,
+                    $"ReadStatus {reading.ReadStatus}", $"___PercentRead {reading.PercentRead}",
+                    reading.DateLastRead, reading.DateLastRead, coherence, now, Resolved: false));
+            }
+
             stateCount++;
         }
 
         foreach (var bookmark in deviceBookmarks)
         {
-            local.UpsertAnnotation(new KoboAnnotation(
+            var (decision, reason) = local.ImportAnnotation(new KoboAnnotation(
                 bookmark.BookmarkId,
                 bookmark.ContentId,
                 MatchBookId(autoLinks, bookmark.ContentId),
@@ -101,7 +121,13 @@ public sealed class KoboReadingDataImporter
                 bookmark.StartOffset,
                 bookmark.DateCreated,
                 bookmark.DateModified,
-                now));
+                now,
+                bookmark.Hidden,
+                bookmark.VolumeId));
+
+            if (decision != KoboImportDecision.Applied && !string.IsNullOrEmpty(reason))
+                conflicts.Add($"Signet {bookmark.BookmarkId} (« {Truncate(bookmark.Text, 60)} ») : {reason}.");
+
             annotationCount++;
         }
 
@@ -111,8 +137,11 @@ public sealed class KoboReadingDataImporter
             wordCount++;
         }
 
-        return new KoboImportReport(stateCount, annotationCount, wordCount, autoLinks, suggestions, warnings);
+        return new KoboImportReport(stateCount, annotationCount, wordCount, autoLinks, suggestions, warnings, conflicts);
     }
+
+    private static string Truncate(string value, int maximum) =>
+        value.Length <= maximum ? value : value[..maximum] + "…";
 
     private static long MatchBookId(IReadOnlyDictionary<long, string> autoLinks, string contentId)
     {
@@ -139,7 +168,7 @@ public sealed class KoboReadingDataImporter
     private sealed record DeviceBookmarkRow(
         string BookmarkId, string ContentId, string Kind, string Text, string Annotation,
         int Color, double ChapterProgress, string StartContainerPath, long StartOffset,
-        string DateCreated, string DateModified);
+        string DateCreated, string DateModified, int Hidden, string VolumeId);
 
     private sealed record DeviceWordRow(string Text, string VolumeId, string DictSuffix, string DateCreated);
 
@@ -207,7 +236,9 @@ public sealed class KoboReadingDataImporter
                    {Col("StartContainerPath", "PathDummy")},
                    {Col("StartOffset", "OffsetDummy")},
                    {Col("DateCreated", "CreatedDummy")},
-                   {Col("DateModified", "ModifiedDummy")}
+                   {Col("DateModified", "ModifiedDummy")},
+                   {Col("Hidden", "HiddenDummy")},
+                   {Col("VolumeID", "BookmarkVolumeDummy")}
             FROM Bookmark;
             """;
 
@@ -219,7 +250,8 @@ public sealed class KoboReadingDataImporter
             bookmarks.Add(new DeviceBookmarkRow(
                 reader.GetString(0), Str(reader, 1), Str(reader, 2), Str(reader, 3), Str(reader, 4),
                 Int(reader, 5), reader.IsDBNull(6) ? 0 : reader.GetDouble(6), Str(reader, 7),
-                reader.IsDBNull(8) ? 0 : Convert.ToInt64(reader.GetValue(8)), Str(reader, 9), Str(reader, 10)));
+                reader.IsDBNull(8) ? 0 : Convert.ToInt64(reader.GetValue(8)), Str(reader, 9), Str(reader, 10),
+                Int(reader, 11), Str(reader, 12)));
         }
         return bookmarks;
     }

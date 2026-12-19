@@ -328,6 +328,166 @@ public class KoboSyncTests : IDisposable
         var state = Assert.Single(local.GetReadingStates());
         Assert.Equal(80, state.PercentRead);
         Assert.Equal("2026-12-15 12:00:00", state.DateLastRead);
+
+        // Le conflit est enregistré et présenté à l'utilisateur — la valeur
+        // stockée n'a jamais été écrasée.
+        var conflict = Assert.Single(local.GetUnresolvedConflicts());
+        Assert.Equal(KoboConflictKinds.Progression, conflict.Kind);
+        Assert.Equal("g1", conflict.ContentId);
+    }
+
+    [Fact]
+    public void DateAppareilInvalideNeDoitRienEcraser()
+    {
+        using var builder = new KoboDatabaseBuilder();
+        const string contentId = "g1";
+        builder.AddBook(contentId, "Livre", "Auteur", percentRead: 80, readStatus: 1,
+            dateLastRead: "2026-12-15 12:00:00");
+        var device = builder.Build();
+
+        var library = CreateLibrary();
+        AddLocalBook(library, "Livre.epub", "Livre", "Auteur");
+        var (service, local, _) = CreateSyncService(library);
+
+        Assert.True(service.RunReadOnlySync(device).Success);
+
+        // La liseuse remonte une progression PLUS ÉLEVÉE mais avec une date
+        // invalide : aucune règle de résolution fiable → rien n'est écrasé.
+        using (var connection = new SqliteConnection($"Data Source={device.DatabasePath};Pooling=False"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE content SET ___PercentRead = 100, DateLastRead = 'pas une date' WHERE ContentID = $id;";
+            command.Parameters.AddWithValue("$id", contentId);
+            command.ExecuteNonQuery();
+        }
+
+        var result = service.RunReadOnlySync(device);
+        Assert.True(result.Success, result.Message);
+
+        var state = Assert.Single(local.GetReadingStates());
+        Assert.Equal(80, state.PercentRead); // valeur conservée
+        Assert.Equal("uncertain", state.SyncStatus);
+        var conflict = Assert.Single(local.GetUnresolvedConflicts());
+        Assert.Equal(KoboConflictKinds.Progression, conflict.Kind);
+        Assert.Contains(result.Conflicts, c => c.Contains("date"));
+    }
+
+    [Fact]
+    public void AnnotationAppareilPlusAncienneConsauvegardeeConflitEnregistre()
+    {
+        using var builder = new KoboDatabaseBuilder();
+        const string contentId = "g1";
+        builder.AddBook(contentId, "Livre", "Auteur", dateLastRead: "2026-12-10 08:30:00");
+        builder.AddBookmark("bm-1", contentId, text: "version récente",
+            dateModified: "2026-12-10 10:00:00");
+        var device = builder.Build();
+
+        var library = CreateLibrary();
+        AddLocalBook(library, "Livre.epub", "Livre", "Auteur");
+        var (service, local, _) = CreateSyncService(library);
+
+        Assert.True(service.RunReadOnlySync(device).Success);
+
+        // La liseuse « redescend » : annotation modifiée avec une date plus
+        // ancienne → la version stockée est conservée, conflit enregistré.
+        using (var connection = new SqliteConnection($"Data Source={device.DatabasePath};Pooling=False"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE Bookmark SET Text = 'version ancienne', DateModified = '2026-12-01 10:00:00' WHERE BookmarkID = 'bm-1';";
+            command.ExecuteNonQuery();
+        }
+
+        var result = service.RunReadOnlySync(device);
+        Assert.True(result.Success, result.Message);
+
+        var annotation = Assert.Single(local.GetAnnotations());
+        Assert.Equal("version récente", annotation.QuotedText); // conservée
+
+        var conflict = Assert.Single(local.GetUnresolvedConflicts());
+        Assert.Equal(KoboConflictKinds.Annotation, conflict.Kind);
+        Assert.Contains(result.Conflicts, c => c.Contains("bm-1"));
+    }
+
+    [Fact]
+    public void SignetMasqueConserveHiddenEtVolumeId()
+    {
+        using var builder = new KoboDatabaseBuilder();
+        const string contentId = "g1";
+        builder.AddBook(contentId, "Livre", "Auteur");
+        builder.AddBookmark("bm-masque", contentId, text: "signet masqué",
+            hidden: 1, volumeId: "volume-distinct");
+        var device = builder.Build();
+
+        var library = CreateLibrary();
+        AddLocalBook(library, "Livre.epub", "Livre", "Auteur");
+        var (service, local, _) = CreateSyncService(library);
+
+        var result = service.RunReadOnlySync(device);
+        Assert.True(result.Success, result.Message);
+
+        // Hidden et VolumeID sont préservés tels quels (jamais interprétés,
+        // jamais supprimés — point 5 de la relecture technique).
+        var annotation = Assert.Single(local.GetAnnotations());
+        Assert.Equal("bm-masque", annotation.BookmarkId);
+        Assert.Equal(1, annotation.Hidden);
+        Assert.Equal("volume-distinct", annotation.VolumeId);
+        Assert.Equal(contentId, annotation.ContentId);
+    }
+
+    [Fact]
+    public void IncoherenceReadStatusPercentReadSignaleeSansCorrection()
+    {
+        using var builder = new KoboDatabaseBuilder();
+        // 100 % lu mais ReadStatus 0 (seule valeur observée sur des livres non
+        // lus) : incohérence apparente — signalée, JAMAIS corrigée.
+        builder.AddBook("g1", "Livre incohérent", "Auteur", percentRead: 100, readStatus: 0,
+            dateLastRead: "2026-12-10 08:30:00");
+        var device = builder.Build();
+
+        var library = CreateLibrary();
+        AddLocalBook(library, "Livre.epub", "Livre incohérent", "Auteur");
+        var (service, local, _) = CreateSyncService(library);
+
+        var result = service.RunReadOnlySync(device);
+        Assert.True(result.Success, result.Message);
+
+        var state = Assert.Single(local.GetReadingStates());
+        Assert.Equal(100, state.PercentRead); // valeurs intactes
+        Assert.Equal(0, state.ReadStatus);
+
+        Assert.Contains(result.Import!.Warnings, w => w.Contains("incohérence apparente"));
+        var conflict = Assert.Single(local.GetUnresolvedConflicts());
+        Assert.Equal(KoboConflictKinds.Coherence, conflict.Kind);
+    }
+
+    [Fact]
+    public void LienKoboConnuJamaisRelieConflitEnregistre()
+    {
+        using var builder = new KoboDatabaseBuilder();
+        builder.AddBook("g-nouveau", "Livre", "Auteur", isbn: "9782290353431",
+            dateLastRead: "2026-12-10 08:30:00");
+        var device = builder.Build();
+
+        var library = CreateLibrary();
+        var book = AddLocalBook(library, "Livre.epub", "Livre", "Auteur", isbn: "978-2-290-35343-1");
+        // Un identifiant Kobo est déjà connu pour cet ouvrage : il doit être
+        // conservé même si un meilleur candidat (ISBN identique) existe.
+        book.KoboContentId = "g-ancien";
+        library.Books.Update(book);
+
+        var (service, local, _) = CreateSyncService(library);
+        var result = service.RunReadOnlySync(device);
+
+        Assert.True(result.Success, result.Message);
+
+        var updated = Assert.Single(library.Books.GetAll());
+        Assert.Equal("g-ancien", updated.KoboContentId); // lien conservé
+
+        var conflict = Assert.Single(local.GetUnresolvedConflicts());
+        Assert.Equal(KoboConflictKinds.Link, conflict.Kind);
+        Assert.Contains(result.Conflicts, c => c.Contains("identifiant Kobo différent"));
     }
 
     [Fact]
@@ -413,7 +573,7 @@ public class KoboSyncTests : IDisposable
     public void HistoriqueConserveLesOperations()
     {
         using var builder = new KoboDatabaseBuilder();
-        builder.AddBook("g1", "Livre", "Auteur");
+        builder.AddBook("g1", "Livre", "Auteur", dateLastRead: "2026-12-10 08:30:00");
         var device = builder.Build();
         var (service, _, history) = CreateSyncService(CreateLibrary());
 
@@ -430,9 +590,9 @@ public class KoboSyncTests : IDisposable
 /// <summary>Tests purs de l'identification stable local ↔ liseuse.</summary>
 public class KoboBookMatcherTests
 {
-    private static Book Local(string title, string author, string isbn = "", string fileName = "livre.epub") => new()
+    private static Book Local(string title, string author, string isbn = "", string fileName = "livre.epub", long id = 1) => new()
     {
-        Id = 1,
+        Id = id,
         Title = title,
         Author = author,
         Isbn = isbn.Length > 0 ? isbn : null,
@@ -463,13 +623,100 @@ public class KoboBookMatcherTests
     }
 
     [Fact]
-    public void TitreEtAuteurNormalisesLienAutomatique()
+    public void FichierKepubLocalEtEpubLiseuseSeLie()
     {
-        var device = new[] { new DeviceBook("g1", "La Ferme des sapins", "Laurie Gilmore", null) };
-        var (autoLinks, _) = KoboBookMatcher.Match(
-            [Local("La ferme des SAPINS !", "laurie  gilmore")], device);
+        // Le fichier local a lui-même l'extension .kepub.epub (importé tel
+        // quel) : la base de nom doit être comparée sans l'extension double.
+        var device = new[] { new DeviceBook(
+            "file:///mnt/onboard/Dossier/Mon livre.epub", "Titre", "Auteur", null) };
+        var (autoLinks, suggestions) = KoboBookMatcher.Match(
+            [Local("Titre", "Auteur", fileName: "Mon livre.kepub.epub")], device);
 
-        Assert.Equal("g1", Assert.Single(autoLinks).Value);
+        Assert.Equal("file:///mnt/onboard/Dossier/Mon livre.epub", Assert.Single(autoLinks).Value);
+        Assert.Empty(suggestions);
+    }
+
+    [Fact]
+    public void TitreEtAuteurResteSuggestionSansGarantieSupplementaire()
+    {
+        // v2 : titre + auteur normalisés identiques = SUGGESTION uniquement —
+        // deux ouvrages distincts peuvent porter le même titre/auteur ; aucune
+        // association définitive automatique sans ISBN ni nom de fichier.
+        var device = new[] { new DeviceBook("g1", "La Ferme des sapins", "Laurie Gilmore", null) };
+        var (autoLinks, suggestions) = KoboBookMatcher.Match(
+            [Local("La ferme des SAPINS !", "laurie  gilmore")], device);
+
+        Assert.Empty(autoLinks);
+        var suggestion = Assert.Single(suggestions);
+        Assert.Equal(80, suggestion.Score);
+        Assert.Contains("suggestion", suggestion.Reason);
+    }
+
+    [Fact]
+    public void IsbnDifferentsEditionDifferentesSuggestionSeule()
+    {
+        // Deux ISBN distincts des deux côtés = deux éditions distinctes :
+        // jamais d'association automatique, même si titre et auteur
+        // correspondent exactement.
+        var device = new[] { new DeviceBook("g1", "Même titre", "Même auteur", "9782222222227") };
+        var (autoLinks, suggestions) = KoboBookMatcher.Match(
+            [Local("Même titre", "Même auteur", "9782290353431")], device);
+
+        Assert.Empty(autoLinks);
+        var suggestion = Assert.Single(suggestions);
+        Assert.Equal(40, suggestion.Score);
+        Assert.Contains("édition différente", suggestion.Reason);
+    }
+
+    [Fact]
+    public void CollisionDeNomsDeFichierResteSuggestion()
+    {
+        // Deux livres de la liseuse portent la même base de nom : l'identité
+        // par nom de fichier n'est plus certaine → suggestion.
+        var device = new[]
+        {
+            new DeviceBook("file:///mnt/onboard/A/Mon livre.kepub.epub", "Livre", "A", null),
+            new DeviceBook("file:///mnt/onboard/B/Mon livre.kepub.epub", "Livre", "B", null),
+        };
+        var (autoLinks, suggestions) = KoboBookMatcher.Match(
+            [Local("Livre", "A", fileName: "Mon livre.epub")], device);
+
+        Assert.Empty(autoLinks);
+        Assert.NotEmpty(suggestions);
+    }
+
+    [Fact]
+    public void CollisionCroiseeDeuxLocauxMemeLivreLiseuse()
+    {
+        // Deux ouvrages locaux revendiquent le même livre de la liseuse
+        // (ISBN identique des deux côtés) : aucun lien automatique.
+        var device = new[] { new DeviceBook("g1", "Livre", "Auteur", "9782290353431") };
+        var (autoLinks, suggestions) = KoboBookMatcher.Match(
+            [
+                Local("Livre un", "Auteur", "978-2-290-35343-1", fileName: "a.epub", id: 1),
+                Local("Livre deux", "Auteur", "978-2-290-35343-1", fileName: "b.epub", id: 2),
+            ], device);
+
+        Assert.Empty(autoLinks);
+        Assert.Equal(2, suggestions.Count);
+        Assert.All(suggestions, s => Assert.Contains("collision", s.Reason));
+    }
+
+    [Fact]
+    public void IdentifiantKoboConnuConservéParLeMatcher()
+    {
+        // Le lien existant (ContentID connu) fait foi, même si un autre
+        // candidat semble meilleur (titre + auteur identiques).
+        var local = Local("Titre local", "Auteur", fileName: "ancien.epub");
+        local.KoboContentId = "file:///mnt/onboard/A/livre.kepub.epub";
+        var device = new[]
+        {
+            new DeviceBook("file:///mnt/onboard/A/livre.kepub.epub", "Titre appareil", "Auteur", null),
+            new DeviceBook("file:///mnt/onboard/B/livre.kepub.epub", "Titre local", "Auteur", null),
+        };
+        var (autoLinks, _) = KoboBookMatcher.Match([local], device);
+
+        Assert.Equal("file:///mnt/onboard/A/livre.kepub.epub", Assert.Single(autoLinks).Value);
     }
 
     [Fact]
@@ -507,6 +754,16 @@ public class KoboBookMatcherTests
         Assert.Equal("Mon livre",
             KoboBookMatcher.FileNameStem("file:///mnt/onboard/Dossier/Mon livre.epub"));
         Assert.Equal("", KoboBookMatcher.FileNameStem("ABC123")); // identifiant Kobo natif : pas de nom de fichier
+    }
+
+    [Fact]
+    public void ExtraitLaBaseDeNomDesFichiersLocaux()
+    {
+        // Les DEUX extensions sont gérées des deux côtés (« .kepub.epub »
+        // puis « .epub ») — point 3 de la relecture technique.
+        Assert.Equal("Mon livre", KoboBookMatcher.LocalFileNameStem(@"bibliotheque\Mon livre.epub"));
+        Assert.Equal("Mon livre", KoboBookMatcher.LocalFileNameStem(@"bibliotheque\Mon livre.kepub.epub"));
+        Assert.Equal("Mon livre", KoboBookMatcher.LocalFileNameStem("/bibliotheque/Mon livre.epub"));
     }
 
     [Fact]
