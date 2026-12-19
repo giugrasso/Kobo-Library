@@ -99,9 +99,11 @@ non testée sur une vraie Clara BW ne doit pas être présentée comme disponibl
   `false`, `KoboContentWriter` n'est appelé que par les tests (jamais par
   l'UI) et `KoboMetadataSynchronizer.Push`/`KoboCoverSynchronizer.Push`
   lèvent `NotSupportedException`** — n'activer aucune écriture tant que
-  `docs/kobo-rapport-lot-a.md` n'est pas validé par l'utilisateur (et tant
-  que les tests sur copie réelle `KoboRealDatabaseWriteTests` n'ont pas été
-  joués — un test ignoré n'est pas un test réussi).
+  `docs/kobo-rapport-lot-a.md` n'est pas validé par l'utilisateur. Les
+  tests sur copie réelle `KoboRealDatabaseWriteTests` ont été joués le
+  19/12/2026 (fixture réelle présente, test réussi) — seul reste la
+  validation explicite de l'utilisateur. Rappel : un test ignoré n'est pas
+  un test réussi.
 - Racine de bibliothèque codée en dur dans `LibraryService.LibraryRoot`
   (`Documents\KoboLibrary`), créée au constructeur du service ; le
   constructeur accepte une racine optionnelle (utilisée par les tests).
@@ -317,7 +319,9 @@ désactiver le nullable pour les faire disparaître.
   absente) : `KoboRealDatabaseWriteTests` s'achève sur un avertissement et ne
   vérifie rien quand `Samples/kobo/KoboReader.sqlite` manque. Dans les
   rapports, ne PAS le compter comme réussi (règle du cahier des charges : « un
-  test ignoré n'est pas un test réussi »).
+  test ignoré n'est pas un test réussi »). Le 19/12/2026 la fixture a été
+  créée via `kobo-diag --copier` (manifeste + `VerifyBackup`) et le test a
+  été réellement joué et réussi.
 - PowerShell : `Get-Content -Raw`/`Set-Content` sans `-Encoding UTF8`
   corrompent les accents des fichiers sources (caractères parasites
   observés dans du texte français). Toujours `-Encoding UTF8` ou passer par
@@ -406,10 +410,13 @@ crash-safe, `VerifyBackup`, `RestoreVerifiedBackup`), `OpenForWrite` +
 étendu (`StudyWriteAnalysis`, `--copier`). **`DeviceWritesAllowed` reste
 `false` ; `KoboContentWriter` n'est appelé que par les tests.** 226 tests
 (30 ajoutés par le lot A : `KoboWriteTests` 21, `KoboBackupTests` 8,
-`KoboRealDatabaseWriteTests` 1 conditionné à la fixture réelle — non jouée,
-fixture absente, donc NON compté comme réussi).
-Voir « Prochaines étapes » du `README.md` : ne reste que la phase
-d'écriture sur la liseuse — à n'activer qu'après (1) copie réelle de la base
-+ tests `KoboRealDatabaseWriteTests` joués, et (2) validation du rapport
-`docs/kobo-rapport-lot-a.md` par l'utilisateur (ne pas traiter comme déjà
-faite).
+`KoboRealDatabaseWriteTests` 1). **Diagnostic réel du 19/12/2026**
+(section 7 du rapport) : Clara BW connectée, copie réelle vérifiée avec
+manifeste (`--copier` adapté : manifeste + `VerifyBackup`,
+`StudyWriteAnalysis` exécutée exclusivement sur la copie — aucun
+`NOT NULL`/index/trigger ne couvre les colonnes du lot A),
+`KoboRealDatabaseWriteTests` réellement joué et réussi, base de la liseuse
+SHA-256 inchangée, ReadStatus 0/1/2 observés (lot C toujours interdit).
+Voir « Prochaines étapes » du `README.md` : ne reste que la validation du
+rapport `docs/kobo-rapport-lot-a.md` par l'utilisateur, puis la phase
+d'écriture sur la liseuse (ne pas traiter la validation comme déjà faite).

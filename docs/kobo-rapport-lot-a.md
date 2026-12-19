@@ -12,6 +12,14 @@ copies synthétiques et **n'est appelé que par les tests** — jamais par
 l'interface. L'activation n'interviendra qu'après validation explicite de
 l'utilisateur (section 5).
 
+**Mise à jour du 19/12/2026 (diagnostic réel)** : la Clara BW a été connectée
+et la phase de diagnostic réelle a été exécutée de bout en bout (copie
+vérifiée avec manifeste, `StudyWriteAnalysis` sur la copie,
+`KoboRealDatabaseWriteTests` réellement exécuté et réussi, base de la liseuse
+vérifiée inchangée par SHA-256). Détail en **section 7**. Les conditions 1,
+2, 5 et 7 de la checklist (section 2) sont désormais satisfaites ; seule la
+validation explicite de l'utilisateur (condition 8) reste en attente.
+
 ---
 
 ## 1. Ce qui a été fait (cahier des charges « Dernière revue avant activation du lot A »)
@@ -63,8 +71,11 @@ Voir `docs/kobo-analyse-ecritures-content.md` (détail complet). Synthèse :
   (testé : trigger `RAISE(IGNORE)`).
 - **Aucun trigger ne cible `content`** sur le schéma observé (seul trigger de
   la base : `kobo_plus_asset_cleanup`, autre table) ; aucun index ne couvre
-  les quatre colonnes écrites. Drapeaux `NOT NULL`/PK réels à confirmer par
-  `kobo-diag` (`StudyWriteAnalysis`) à la prochaine connexion.
+  les quatre colonnes écrites. Drapeaux `NOT NULL`/PK réels **confirmés le
+  19/12/2026** par `kobo-diag --copier` (`StudyWriteAnalysis` exécuté sur la
+  copie vérifiée) : `Title`, `Attribution`, `Series`, `SeriesNumber` — aucun
+  `NOT NULL`, aucun défaut, `pk=0` ; aucun index ne les couvre ; aucune clé
+  étrangère sur `content` (section 7).
 - **Intégrité `PRAGMA integrity_check` avant et après** écriture ;
   **transaction avec rollback** sur toute erreur (échec au milieu d'une
   instruction testé via trigger `RAISE(ABORT)` ; déconnexion en cours
@@ -116,12 +127,13 @@ conservation de toutes les colonnes + données de lecture/annotations +
 restauration ciblée, sur une **copie temporaire** de la fixture — la fixture
 d'origine n'est jamais modifiée (SHA-256 vérifié avant/après).
 
-**Ce test est conditionné à la présence de `Samples/kobo/KoboReader.sqlite`
-(copie réelle via le harnais `--copier`). La copie réelle est ABSENTE à ce
-jour (liseuse non connectée) : le test ne s'exécute pas. Conformément au
-cahier des charges — « Ne pas considérer un test ignoré comme un test
-réussi » — l'activation du lot A reste BLOQUÉE tant que cette étape n'a pas
-été jouée.**
+**Ce test a été réellement exécuté le 19/12/2026** sur la copie réelle créée
+par le harnais `--copier` (`Samples/kobo/KoboReader.sqlite`, présente et
+vérifiée) : livre « Celle qui sait » (`ContentType = 6`), titre modifié puis
+restauré par restauration ciblée, toutes les autres colonnes et les tables
+`Bookmark`/`WordList` intactes, fixture d'origine au SHA-256 identique
+avant/après. **Réussi.** Conformément au cahier des charges, un saut n'aurait
+pas compté comme un succès — le test s'est bien joué (section 7).
 
 ### Point 5 — Conditions d'activation
 
@@ -135,17 +147,19 @@ remplies :
 
 | # | Condition | État à ce jour |
 |---|---|---|
-| 1 | Copie réelle et vérifiée présente (`Samples/kobo/KoboReader.sqlite`, via `kobo-diag --copier`) | **ABSENTE** — liseuse non connectée |
-| 2 | Tests d'intégration sur la copie réelle passants (`KoboRealDatabaseWriteTests`) | **NON EXÉCUTÉS** (condition 1 manquante) — un test ignoré n'est pas un succès |
+| 1 | Copie réelle et vérifiée présente (`Samples/kobo/KoboReader.sqlite`, via `kobo-diag --copier`) | **FAITE le 19/12/2026** — copie via `sqlite3_backup`, manifeste sidecar, `KoboBackupService.VerifyBackup` réussi (empreinte + intégrité ok, DbVersion 176) |
+| 2 | Tests d'intégration sur la copie réelle passants (`KoboRealDatabaseWriteTests`) | **FAITS le 19/12/2026** — réellement exécutés (pas ignorés) et réussis ; fixture SHA-256 identique avant/après ; suite complète 226/226, 0 ignoré |
 | 3 | Tests d'intégration sur copies synthétiques passants | FAITS (voir section 1, point 4) |
-| 4 | Contrôle d'intégrité réussi (`integrity_check` avant/après chaque opération) | Implémenté et testé |
-| 5 | Mécanisme de restauration validé (restauration ciblée testée, sauvegarde restaurable sur copie) | FAIT sur copies synthétiques ; à rejouer sur la copie réelle (condition 2) |
-| 6 | Aucune modification des données de lecture et annotations | Testé (colonnes de lecture + `Bookmark`/`WordList` instantanés avant/après) |
-| 7 | Analyse des écritures complétée (`docs/kobo-analyse-ecritures-content.md`) | FAITE — dont `StudyWriteAnalysis` du harnais à rejouer à la prochaine connexion |
-| 8 | Validation explicite de l'utilisateur de ce rapport | **EN ATTENDE** |
+| 4 | Contrôle d'intégrité réussi (`integrity_check` avant/après chaque opération) | Implémenté, testé et rejoué sur la copie réelle |
+| 5 | Mécanisme de restauration validé (restauration ciblée testée, sauvegarde restaurable sur copie) | FAIT sur copies synthétiques **et rejoué sur la copie réelle** (restauration ciblée du titre, section 7) |
+| 6 | Aucune modification des données de lecture et annotations | Testé (colonnes de lecture + `Bookmark`/`WordList` instantanés avant/après) et rejoué sur la copie réelle |
+| 7 | Analyse des écritures complétée (`docs/kobo-analyse-ecritures-content.md`) | FAITE — `StudyWriteAnalysis` rejoué le 19/12/2026 **sur la copie** (section 7) : aucun `NOT NULL`, aucun index ni trigger couvrant les colonnes écrites |
+| 8 | Validation explicite de l'utilisateur de ce rapport | **EN ATTENTE** |
 
-**Tant que la condition 1 ou 2 manque, le lot A est bloqué** : le mécanisme
-reste hors de portée de l'interface et `DeviceWritesAllowed` vaut `false`.
+**Conditions 1 et 2 satisfaites le 19/12/2026.** Le mécanisme reste toutefois
+hors de portée de l'interface et `DeviceWritesAllowed` vaut `false` :
+l'activation n'interviendra qu'après validation explicite de l'utilisateur
+(condition 8).
 
 ## 3. Risques qui ne peuvent PAS être vérifiés sur une copie
 
@@ -165,9 +179,12 @@ disponibles) :
    copie. La persistance en base est certaine (tests), l'affichage reste à
    constater.
 3. **Contraintes réelles non observées** : drapeaux `NOT NULL`/PK de chaque
-   colonne de `content` (101 colonnes sur la vraie base) à confirmer par
-   `StudyWriteAnalysis` ; un `NOT NULL` inattendu sur une colonne écrite
-   ferait échouer l'UPDATE proprement (rollback), jamais d'écriture partielle.
+   colonne de `content` (101 colonnes sur la vraie base) — **confirmés le
+   19/12/2026** par `StudyWriteAnalysis` sur la copie réelle (section 7) :
+   aucune contrainte `NOT NULL`, aucun défaut et `pk=0` sur les quatre
+   colonnes du lot A ; aucun index ni trigger ne les couvre. Le risque
+   restait théorique de toute façon : un `NOT NULL` inattendu aurait fait
+   échouer l'UPDATE proprement (rollback), jamais d'écriture partielle.
 4. **Effets du firmware sur les colonnes internes après modification**
    (`___SyncTime`, `BookTitle`, `*Kana`) : non observables sur une copie.
 5. **Redémarrage réel de la liseuse** après écriture : la persistance en
@@ -178,17 +195,22 @@ disponibles) :
 
 - Build applicatif : 0 erreur / 0 avertissement.
 - Suite complète : voir comptage en fin de ce rapport (section 6).
-- Harnais `kobo-diag` (hors dépôt) : `StudyWriteAnalysis` ajouté et compilé
-  (drapeaux `table_info`, `index_list`/`index_info`, triggers,
-  `foreign_key_list` sur `content`) — à rejouer à la prochaine connexion de
-  la liseuse.
+- Harnais `kobo-diag` (hors dépôt) : `StudyWriteAnalysis` **exécuté le
+  19/12/2026 sur la copie vérifiée** (drapeaux `table_info`,
+  `index_list`/`index_info`, triggers, `foreign_key_list` sur `content`) —
+  résultats en section 7. Le mode `--copier` du harnais a par ailleurs été
+  adapté : la copie porte désormais un manifeste sidecar vérifié par
+  `KoboBackupService.VerifyBackup`, et `StudyWriteAnalysis` y est exécutée
+  exclusivement (jamais sur la liseuse en mode `--copier`).
 
 ## 5. Procédure d'activation prévue (après validation)
 
-1. Connexion de la liseuse → `kobo-diag --copier` (fixture vérifiée) +
-   `StudyWriteAnalysis` (contraintes réelles) ;
-2. `dotnet test --filter "FullyQualifiedName~KoboRealDatabase"` sur la copie
-   réelle (lecture seule ET écriture/restauration sur copie temporaire) ;
+1. ~~Connexion de la liseuse → `kobo-diag --copier` (fixture vérifiée) +
+   `StudyWriteAnalysis` (contraintes réelles)~~ — **FAIT le 19/12/2026**
+   (section 7) ;
+2. ~~`dotnet test --filter "FullyQualifiedName~KoboRealDatabase"` sur la copie
+   réelle (lecture seule ET écriture/restauration sur copie temporaire)~~ —
+   **FAIT le 19/12/2026**, 2 tests réussis (section 7) ;
 3. Revue de ce rapport avec l'utilisateur ; **validation explicite** ;
 4. Activation : `DeviceWritesAllowed` → `true` (uniquement si les conditions
    de la section 2 sont toutes vertes), câblage de l'UI sur
@@ -198,9 +220,10 @@ disponibles) :
 
 ## 6. Comptage des tests
 
-Dernière course complète (`dotnet test`, 19/12/2026) :
+Dernière course complète (`dotnet test`, 19/12/2026, après la phase de
+diagnostic réel) :
 
-- **Suite complète : 226 tests, 226 « réussis », 0 échec, 0 ignoré** (xUnit).
+- **Suite complète : 226 tests, 226 réussis, 0 échec, 0 ignoré** (xUnit).
 - Décompte des **30 tests ajoutés par cette phase** (196 avant → 226) :
   - `KoboWriteTests` : **21** tests (écriture, garde-fous, rollback,
     déconnexion, verrou, réouverture, réindexation simulée, conservation des
@@ -209,17 +232,128 @@ Dernière course complète (`dotnet test`, 19/12/2026) :
   - `KoboBackupTests` : **8** tests (manifeste complet, non écrasement,
     vérification, altération détectée, survie au redémarrage, restauration
     sur copie, dossier par défaut sur le PC) — tous réussis.
-  - `KoboRealDatabaseWriteTests` : **1** test, **conditionné à la fixture
-    réelle** `Samples/kobo/KoboReader.sqlite` (absente — liseuse non
-    connectée). Il s'achève sur un avertissement explicite et **ne vérifie
-    rien** : au sens du cahier des charges (« Ne pas considérer un test
-    ignoré comme un test réussi »), **il ne compte PAS comme réussi**. Le
-    comptage xUnit de 226 l'inhale donc comme « réussi » alors que, en
-    réalité, **225 tests ont effectivement été vérifiés** et l'écriture sur
-    copie réelle reste à jouer.
+  - `KoboRealDatabaseWriteTests` : **1** test sur la fixture réelle —
+    **réellement exécuté le 19/12/2026** (fixture présente) et réussi, avec
+    fixture au SHA-256 identique avant/après. Il compte désormais pleinement
+    comme réussi : **les 226 tests ont tous été effectivement vérifiés**.
+- Harnais `kobo-diag --copier` (19/12/2026) : copie réelle vérifiée
+  (manifeste + `VerifyBackup`), `StudyWriteAnalysis` sur la copie, base de la
+  liseuse SHA-256 inchangée (section 7).
 
-**Conséquence sur l'activation** : la condition 2 de la section 2 (tests sur
-copie réelle) n'est **pas** satisfaite. Le lot A reste **bloqué** ; aucune
-écriture sur la liseuse n'est possible tant que cette étape n'a pas été
-jouée après connexion de la liseuse (`kobo-diag --copier` puis
-`dotnet test --filter "FullyQualifiedName~KoboRealDatabaseWriteTests"`).
+**Conséquence sur l'activation** : toutes les conditions techniques de la
+section 2 sont satisfaites. Le lot A reste **bloqué par la seule condition 8**
+(validation explicite de l'utilisateur de ce rapport) ; aucune écriture sur la
+liseuse n'est possible avant cette validation, `DeviceWritesAllowed` valant
+`false`.
+
+## 7. Diagnostic réel du 19/12/2026 — Clara BW connectée
+
+### 7.1 Préconditions vérifiées
+
+| Précondition | Constat |
+|---|---|
+| Liseuse connectée et identifiée | Lecteur **D:** `KOBOeReader`, amovible, 12,3 Go — `D:\.kobo\KoboReader.sqlite` présent (3 789 824 octets) |
+| Référence SHA-256 de la base réelle enregistrée **avant** toute opération | `6BBB2C1E1418421E80EBAAB075E91B9FC601D7B0B1A1A947E1684B97E300004D` (aucun sidecar `-wal`/`-shm` à ce moment) |
+| Build applicatif propre | 0 erreur / 0 avertissement (applicatif + harnais) |
+| Harnais adapté | Mode `--copier` : la copie porte désormais un **manifeste sidecar** vérifié par `KoboBackupService.VerifyBackup`, et `StudyWriteAnalysis` y est exécutée **exclusivement** (jamais sur la liseuse en mode `--copier`) |
+
+### 7.2 Copie vérifiée (`kobo-diag --copier`)
+
+- Snapshot via `sqlite3_backup` depuis une connexion **lecture seule** de la
+  base de la liseuse → `Samples\kobo\KoboReader.sqlite` (fixture jetable,
+  ignorée par Git).
+- `PRAGMA integrity_check` sur la copie : **ok** (contrôle avant écriture de
+  la fixture ; toute copie non vérifiée est supprimée).
+- **Manifeste sidecar** `KoboReader.sqlite.manifest.json` (même format que
+  `KoboBackupService`) : SHA-256
+  `e45cbc1979068ad92ee7f5146b68860a8cfacbd87d66e157e5beddd16226ca80`,
+  3 789 824 octets, **DbVersion 176**, intégrité `ok`, date UTC.
+- Vérification par le service applicatif lui-même
+  (`KoboBackupService.VerifyBackup`) : **« Sauvegarde vérifiée : empreinte et
+  intégrité ok (DbVersion 176) »** — aucun contournement possible (échec =
+  exception, phase arrêtée).
+- Empreinte SHA-256 de la fixture recalculée indépendamment : **identique au
+  manifeste**.
+
+### 7.3 `StudyWriteAnalysis` — exécutée exclusivement sur la copie
+
+Base analysée : `C:\Temp\Kobo-Library\Samples\kobo\KoboReader.sqlite` (la
+liseuse n'a jamais été la cible de cette analyse en mode `--copier`).
+
+- **Drapeaux `table_info(content)`** — colonnes du lot A :
+  - `Title` (TEXT) : NOT NULL=non, défaut=(aucun), pk=0
+  - `Attribution` (TEXT) : NOT NULL=non, défaut=(aucun), pk=0
+  - `Series` (TEXT) : NOT NULL=non, défaut=(aucun), pk=0
+  - `SeriesNumber` (TEXT) : NOT NULL=non, défaut=(aucun), pk=0
+- **Index de `content`** : `content_bookid_index` (unique=False,
+  `[BookID]`) et `sqlite_autoindex_content_1` (unique=True, origine `pk`,
+  `[ContentID]`). **Aucun index ne couvre les quatre colonnes écrites.**
+- **Triggers** : un seul trigger dans toute la base —
+  `kobo_plus_asset_cleanup` sur `KoboPlusAssetGroup` (autre table).
+  **Aucun trigger ne cible `content`.**
+- **Clés étrangères de `content`** : aucune.
+- **Conclusion** : un `UPDATE … WHERE ContentID = $id AND ContentType = '6'`
+  ciblé sur la clé primaire n'a **aucun effet de bord SQLite attendu** —
+  hypothèse de conception confirmée sur le schéma réel.
+
+### 7.4 Tests sur la copie réelle
+
+- `KoboRealDatabaseTests.CopieDeLaBaseReelleLectureSeuleSuccesEtFichierInchange`
+  : **réussi** — schéma Known (`kobo-content-v176`, DbVersion 176), 27 états
+  de lecture importés en lecture seule, fichier inchangé.
+- `KoboRealDatabaseWriteTests.EcritureEtRestaurationCibleesSurUneCopieDeLaBaseReelle`
+  : **réussi** (réellement exécuté, pas ignoré) — livre « Celle qui sait »
+  (`ContentType = 6`), titre modifié (« … (test lot A) »), 1 colonne mise à
+  jour, sauvegarde vérifiée créée, journal local complet, **restauration
+  ciblée** réussie, toutes les autres colonnes de la ligne et les tables
+  `Bookmark`/`WordList` inchangées, fixture d'origine au SHA-256 identique
+  avant/après.
+- Suite complète : **226/226 réussis, 0 échec, 0 ignoré**.
+
+### 7.5 Anomalies et observations relevées (aucune correction appliquée)
+
+1. **Nouvelles valeurs ReadStatus observées** : `0` (24 livres), `1` (2
+   livres), `2` (1 livre) — jusqu'ici seule la valeur `0` avait été relevée.
+   `1` coexiste avec une progression de 0 % (« La boulangerie du pain
+   d'épices… », incohérence déjà signalée) et `2` avec 100 % (« La psy »).
+   **Aucune correspondance n'est inventée** ; la valeur 1/2 ne débloque rien
+   (lot C toujours interdit — étude ReadStatus à documenter avant toute
+   écriture de statut de lecture).
+2. **25 conflits d'import « date appareil absente ou invalide »** + 1
+   conflit de cohérence : comportement attendu et déjà connu de la politique
+   pure (`KoboReadingPolicy`) — valeurs appliquées sans référence temporelle,
+   jamais d'écrasement. Sans impact sur le lot A.
+3. **Sidecars `-wal`/`-shm` apparus sur la liseuse** pendant l'opération
+   (`KoboReader.sqlite-wal` 0 octet, `KoboReader.sqlite-shm` 32 Ko) : artefacts
+   WAL éphémères créés par l'ouverture **lecture seule** d'une base en mode
+   WAL — le fichier principal est inchangé (SHA-256 + `LastWriteTime`
+   identiques à la référence d'avant opération).
+
+### 7.6 Vérification finale — la liseuse n'a pas été modifiée
+
+| Contrôle | Résultat |
+|---|---|
+| SHA-256 de `D:\.kobo\KoboReader.sqlite` après l'ensemble des opérations | `6BBB2C1E…004D` — **identique à la référence d'avant opération** |
+| `LastWriteTime` du fichier principal | inchangé (11:52:28, antérieur aux opérations) |
+| Fixtures `Samples\kobo` après les tests | SHA-256 identique au manifeste — les tests ont travaillé sur une copie temporaire, la fixture n'a jamais été ouverte en écriture |
+| Dépôt Git | arbre de travail propre (`Samples/` ignoré) ; aucune modification de code applicatif pendant le diagnostic |
+| `DeviceWritesAllowed` | toujours `false` — inchangé |
+| `KoboContentWriter` | appelé uniquement par les tests (sur copie temporaire) — jamais sur la base réelle |
+| Méthodes `Push` | toujours `NotSupportedException` — jamais activées |
+
+### 7.7 Limites de cette phase
+
+- Les écritures ont été testées sur une **copie** de la vraie base : les
+  effets réels du firmware après écriture sur la liseuse (réindexation,
+  sync en ligne, affichage) restent les risques non vérifiables sur copie
+  documentés en section 3.
+- La fixture reflète l'état de la base au 19/12/2026 11:59 UTC ; une
+  modification de la liseuse entretemps rendrait la fixture obsolète (le
+  harnais la recopie et la revérifie à chaque `--copier`).
+- `StudyWriteAnalysis` confirme le schéma **observé** (famille
+  `kobo-content-v176`) ; un autre firmware Could présenter un schéma différent
+  (la politique conservatrice `KoboSchemaAdapter` refuse alors toute
+  opération).
+
+**Prochaine étape : validation explicite de l'utilisateur de ce rapport
+(condition 8). Aucune activation du lot A avant cette validation.**

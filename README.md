@@ -168,21 +168,24 @@ même niveau de confidentialité qu'une variable d'environnement Windows.
   signets, des annotations et des mots fonctionne et a été validé sur une
   Kobo Clara BW réelle (base de la liseuse vérifiée inchangée), mais
   **aucune écriture** n'est possible : le mécanisme du lot A (métadonnées
-  bibliographiques) est testé sur copies synthétiques, bloqué en attende de
-  la validation du rapport `docs/kobo-rapport-lot-a.md` et des tests sur une
-  copie réelle de la base (fixture absente — liseuse non connectée).
+  bibliographiques) est testé sur copies synthétiques **et sur une copie
+  réelle de la base** (diagnostic du 19/12/2026 : `KoboRealDatabaseWriteTests`
+  réellement joué et réussi, base de la liseuse vérifiée inchangée), bloqué
+  en attente de la validation du rapport `docs/kobo-rapport-lot-a.md`.
   La synchronisation ne couvre que la base `.kobo/KoboReader.sqlite` : ni
   les caches de couvertures, ni l'envoi de livres vers la liseuse.
 - La surveillance d'un dossier ne couvre que son premier niveau (sous-dossiers
   ignorés) ; tout EPUB qui y apparaît est importé, sans filtrage par nom.
 
 ## Prochaines étapes
-1. Brancher la liseuse et jouer la préparation du lot A : `kobo-diag
-   --copier` (copie vérifiée de la base réelle dans
-   `Samples/kobo/KoboReader.sqlite`) + `StudyWriteAnalysis` (contraintes
-   réelles sur `content`), puis rejouer `KoboRealDatabaseWriteTests` sur
-   cette copie — **un test ignoré n'est pas un test réussi** : tant que la
-   fixture réelle est absente, l'activation du lot A reste bloquée.
+1. ~~Brancher la liseuse et jouer la préparation du lot A~~ — **FAIT le
+   19/12/2026** : `kobo-diag --copier` (copie vérifiée de la base réelle
+   dans `Samples/kobo/KoboReader.sqlite`, manifeste + `VerifyBackup`),
+   `StudyWriteAnalysis` sur la copie (aucune contrainte `NOT NULL`, aucun
+   index ni trigger ne couvre les colonnes du lot A) et
+   `KoboRealDatabaseWriteTests` réellement joué et réussi ; base de la
+   liseuse vérifiée inchangée (SHA-256). Détail : section 7 de
+   `docs/kobo-rapport-lot-a.md`.
 2. Faire valider le rapport final du lot A (`docs/kobo-rapport-lot-a.md`,
    qui prolonge `docs/kobo-rapport-ecriture.md` et
    `docs/kobo-analyse-ecritures-content.md`) par l'utilisateur, puis — et
