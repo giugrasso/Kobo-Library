@@ -194,6 +194,11 @@ public partial class KoboSyncWindow : Window
         var hasIssues = import.Warnings.Count > 0 || result.Conflicts.Count > 0 ||
                         catalog.ReferenceWithoutLocalFileCount > 0 || catalog.MissingFileCount > 0 ||
                         catalog.UnknownBookCount > 0 || catalog.UnknownNonBookCount > 0;
+        var suggestionCount = import.Suggestions
+            .Select(s => (s.LocalBookId, s.DeviceContentId))
+            .Concat(comparison.Suggestions.Select(s => (s.LocalBookId, s.DeviceContentId)))
+            .Distinct()
+            .Count();
         ResultText.Foreground = CreateBrush(hasIssues ? "#E5C07B" : "#82C99D");
         var text =
             $"Diagnostic réussi — {result.Device?.DisplayLabel}\n" +
@@ -202,7 +207,7 @@ public partial class KoboSyncWindow : Window
             $"Importés : {import.ReadingStates} état(s) de lecture, {import.Annotations} annotation(s), " +
             $"{import.Words} mot(s) du dictionnaire\n" +
             $"Liens automatiques (livres physiquement présents uniquement) : {import.AutoLinks.Count}, " +
-            $"suggestion(s) à vérifier : {import.Suggestions.Count}\n" +
+            $"suggestion(s) à vérifier : {suggestionCount}\n" +
             $"Catalogue liseuse — livres physiquement présents : {catalog.PresentCount} · " +
             $"références sans fichier local : {catalog.ReferenceWithoutLocalFileCount} " +
             $"(dont {catalog.RemoteOrNotDownloadedCount} indiquée(s) non téléchargée(s)) · " +
@@ -222,7 +227,7 @@ public partial class KoboSyncWindow : Window
             text += $"\n⚖ Conflit — {conflict}";
         ShowMessage(text, hasIssues ? "#E5C07B" : "#82C99D");
 
-        PopulateSuggestions(import);
+        PopulateSuggestions(import, comparison);
         _lastCatalog = catalog;
         RenderCatalog();
         PopulateComparison(comparison);
@@ -250,14 +255,24 @@ public partial class KoboSyncWindow : Window
         RenderCatalog();
     }
 
-    private void PopulateSuggestions(KoboImportReport import)
+    private void PopulateSuggestions(KoboImportReport import, KoboLibraryComparison comparison)
     {
         SuggestionsList.Items.Clear();
         _suggestionButtons.Clear();
 
         // Suggestions de l'import + suggestions issues de la comparaison
-        // (dédoublonnées par couple local → liseuse).
-        var suggestions = import.Suggestions.ToList();
+        // (dédoublonnées par couple local → liseuse, meilleur score conservé).
+        var merged = new Dictionary<(long, string), KoboMatchSuggestion>();
+        foreach (var s in import.Suggestions.Concat(comparison.Suggestions))
+        {
+            var key = (s.LocalBookId, s.DeviceContentId);
+            if (!merged.TryGetValue(key, out var existing) || s.Score > existing.Score)
+                merged[key] = s;
+        }
+        var suggestions = merged.Values
+            .OrderByDescending(s => s.Score)
+            .ThenBy(s => s.LocalTitle, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
         SuggestionsEmptyText.Visibility = suggestions.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         SuggestionsEmptyText.Text = suggestions.Count == 0
             ? "Aucune suggestion d'association incertaine : les livres reconnus automatiquement ont été liés, le reste est visible dans les onglets Catalogue/Comparaison."

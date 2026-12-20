@@ -462,4 +462,98 @@ public class KoboCatalogClassificationTests : IDisposable
         Assert.Contains("introuvable", item.Summary, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain(plan.Items, i => i.Kind == KoboTransferPlanner.KindLocalAbsent);
     }
+
+    [Fact]
+    public void PlanTransfertIgnoreEditionDifferenteSansCorrespondanceReelle()
+    {
+        // Deux ISBN renseignés et différents = éditions distinctes (score 40) :
+        // cela ne doit PAS suspender le transfert comme une référence
+        // correspondante.
+        var local = new Book
+        {
+            Id = 1, Title = "Livre local", Author = "Auteur local",
+            Isbn = "9782290353431",
+            FilePath = Path.Combine("bibliotheque", "Livre local.epub"),
+        };
+        var catalog = new[]
+        {
+            Entry("ref-edition-differente", "Autre livre", "Autre auteur",
+                KoboCatalogItemStatus.RemoteOrNotDownloaded,
+                isbn: "9782222222227", isDownloaded: false),
+        };
+
+        var comparison = KoboLibraryComparisonService.Compare([local], catalog);
+        // Aucune suggestion : l'entrée non physique n'est jamais auto-associée.
+        Assert.Empty(comparison.Suggestions);
+
+        var plan = KoboTransferPlanner.Build([local], catalog, comparison);
+
+        var item = Assert.Single(plan.Items, i => i.LocalBookId == 1);
+        Assert.Equal(KoboTransferPlanner.KindLocalAbsent, item.Kind);
+        Assert.Contains(plan.Items, i => i.Kind == KoboTransferPlanner.KindDeviceReference
+                                      && i.DeviceContentId == "ref-edition-differente");
+        Assert.DoesNotContain(plan.Items, i => i.Kind == KoboTransferPlanner.KindReferenceCandidate);
+    }
+
+    [Fact]
+    public void ComparaisonEtPlanDetectentUnTitreProcheSansAssociationAutomatique()
+    {
+        var local = new Book
+        {
+            Id = 1, Title = "La Ferme des sapins de Noël", Author = "Laurie Gilmore",
+            FilePath = Path.Combine("bibliotheque", "fichier-local-different.epub"),
+        };
+        var catalog = new[]
+        {
+            Entry("file:///mnt/onboard/Ferme.kepub.epub",
+                "La Ferme des sapins de Noël: Elle déteste Noël, il va changer sa vie",
+                "Laurie Gilmore", KoboCatalogItemStatus.PresentOnDevice,
+                relativePath: "Ferme.kepub.epub"),
+        };
+
+        var comparison = KoboLibraryComparisonService.Compare([local], catalog);
+        Assert.Empty(comparison.Matched);
+        var suggestion = Assert.Single(comparison.Suggestions);
+        Assert.Equal(KoboSimilarity.FuzzyScore, suggestion.Score);
+        Assert.Contains("titre proche", suggestion.Reason, StringComparison.OrdinalIgnoreCase);
+
+        var plan = KoboTransferPlanner.Build([local], catalog, comparison);
+        var item = Assert.Single(plan.Items);
+        Assert.Equal(KoboTransferPlanner.KindExistingCandidate, item.Kind);
+        Assert.Equal("file:///mnt/onboard/Ferme.kepub.epub", item.DeviceContentId);
+        Assert.DoesNotContain(plan.Items, i => i.Kind == KoboTransferPlanner.KindLocalAbsent);
+    }
+
+    [Fact]
+    public void RapprochementTitreProchePrefereLePrefixeAUneSimpleInclusion()
+    {
+        var local = new Book
+        {
+            Id = 1, Title = "Le Pumpkin Spice Café", Author = "Laurie Gilmore",
+            FilePath = Path.Combine("bibliotheque", "fichier-local.epub"),
+        };
+        var catalog = new[]
+        {
+            Entry("file:///mnt/onboard/boulangerie.kepub.epub",
+                "La boulangerie du pain d'épices: Une cosy romance avec le Pumpkin Spice Café",
+                "Laurie Gilmore", KoboCatalogItemStatus.PresentOnDevice),
+            Entry("file:///mnt/onboard/pumpkin.kepub.epub",
+                "Le Pumpkin Spice Café: Le livre cosy de votre hiver ! Dream Harbor #1",
+                "Laurie Gilmore", KoboCatalogItemStatus.PresentOnDevice),
+        };
+
+        var comparison = KoboLibraryComparisonService.Compare([local], catalog);
+        var suggestion = Assert.Single(comparison.Suggestions);
+        Assert.Equal("file:///mnt/onboard/pumpkin.kepub.epub", suggestion.DeviceContentId);
+        Assert.Equal(KoboSimilarity.FuzzyScore, suggestion.Score);
+        Assert.Contains("préfixe", suggestion.Reason, StringComparison.OrdinalIgnoreCase);
+
+        var plan = KoboTransferPlanner.Build([local], catalog, comparison);
+        var item = Assert.Single(plan.Items, i => i.LocalBookId == 1);
+        Assert.Equal(KoboTransferPlanner.KindExistingCandidate, item.Kind);
+        Assert.Equal("file:///mnt/onboard/pumpkin.kepub.epub", item.DeviceContentId);
+        // L'autre livre présent non associé reste listé comme présent seul.
+        Assert.Contains(plan.Items, i => i.Kind == KoboTransferPlanner.KindDeviceOnly
+                                      && i.DeviceContentId == "file:///mnt/onboard/boulangerie.kepub.epub");
+    }
 }

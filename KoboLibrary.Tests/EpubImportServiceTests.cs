@@ -100,6 +100,38 @@ public class EpubImportServiceTests : IDisposable
     }
 
     [Fact]
+    public void ImportFiles_ConserveLisbnDeclareDansLopf()
+    {
+        var service = CreateService();
+        var import = new EpubImportService(service);
+        var opf = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <package xmlns="http://www.idpf.org/2007/opf"
+                     xmlns:dc="http://purl.org/dc/elements/1.1/"
+                     xmlns:opf="http://www.idpf.org/2007/opf"
+                     version="3.0" unique-identifier="uid">
+              <metadata>
+                <dc:identifier id="uid">urn:uuid:isbn-import-test</dc:identifier>
+                <dc:identifier id="isbn" opf:scheme="ISBN">9780000000002</dc:identifier>
+                <dc:title>Livre avec ISBN</dc:title>
+                <dc:creator>Auteur ISBN</dc:creator>
+                <dc:language>fr</dc:language>
+              </metadata>
+              <manifest/>
+              <spine/>
+            </package>
+            """;
+        var file = WriteEpub("isbn.epub", EpubBuilder.Build(opfContent: opf));
+
+        var report = import.ImportFiles([file]);
+
+        var book = Assert.Single(report.Books);
+        Assert.Equal("9780000000002", book.Isbn);
+        var persisted = Assert.Single(service.Books.GetAll());
+        Assert.Equal("9780000000002", persisted.Isbn);
+    }
+
+    [Fact]
     public void ImportFiles_FichierCorrompu_EchoueSansBloquerLesAutresEtSansOrphelin()
     {
         var service = CreateService();

@@ -306,10 +306,16 @@ public static class KoboTransferPlanner
                 local.Id, local.Title, contentId, entry.Title, 100,
                 "correspondance fiable (ISBN / nom de fichier / identifiant Kobo) — association à confirmer");
         }
-        else if (suggestions.Count > 0)
+        else if (suggestions.Count > 0 && !KoboSimilarity.IsDifferentEditionSuggestion(suggestions[0]))
         {
             suggestion = suggestions[0];
         }
+
+        // Aucun candidat exploitable (ou seulement « ISBN différents —
+        // édition différente », qui n'est PAS une correspondance) : tenter un
+        // rapprochement prudent titre proche + auteur compatible pour éviter
+        // un transfert en double (ex. titre local abrégé vs titre complet).
+        suggestion ??= KoboSimilarity.FindFuzzyCandidate(local, entries);
 
         if (suggestion is null)
             return null;

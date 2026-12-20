@@ -234,7 +234,9 @@
                 </Grid.ColumnDefinitions>
                 <TextBlock x:Name="BookCountText" Text="VOTRE COLLECTION  ·  0 LIVRE"
                            Foreground="{StaticResource MutedBrush}" FontSize="11" FontWeight="Bold"
-                           VerticalAlignment="Center"/>
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                           ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
+                           Margin="0,0,8,0"/>
                 <TextBox x:Name="SearchBox" Grid.Column="1" Height="36" Padding="10,7"
                          Background="#202630" Foreground="{StaticResource TextBrush}" BorderThickness="0"
                          VerticalContentAlignment="Center" TextChanged="SearchBox_TextChanged"
@@ -324,20 +326,23 @@
             </StackPanel>
 
             <Border Grid.Row="4" BorderBrush="#252B35" BorderThickness="0,1,0,0" Padding="0,13,0,0">
-                <DockPanel>
-                    <TextBlock x:Name="LibraryPathText" Foreground="{StaticResource MutedBrush}" FontSize="10"
-                               VerticalAlignment="Center"/>
+                <DockPanel LastChildFill="True">
                     <TextBlock Text="KOBO LIBRARY  ·  VERSION 0.1" Foreground="{StaticResource MutedBrush}"
-                               FontSize="10" DockPanel.Dock="Right"/>
+                               FontSize="10" DockPanel.Dock="Right" VerticalAlignment="Center"/>
                     <!-- État de la surveillance du dossier d'import automatique. -->
-                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" Margin="0,0,16,0">
+                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" Margin="16,0,16,0"
+                                VerticalAlignment="Center">
                         <TextBlock x:Name="WatchStatusText" Foreground="#8FD2FA" FontSize="10"
-                                    VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="420"/>
+                                    VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="360"/>
                         <Button x:Name="StopWatchButton" Content="Arrêter la surveillance" Background="Transparent"
                                 FontSize="10" Padding="8,3" Margin="10,0,0,0" VerticalAlignment="Center"
                                 Visibility="Collapsed" Click="StopWatchButton_Click"
                                 ToolTip="Arrêter l'import automatique des nouveaux EPUB du dossier"/>
                     </StackPanel>
+                    <TextBlock x:Name="LibraryPathText" Foreground="{StaticResource MutedBrush}" FontSize="10"
+                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                               ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
+                               Margin="0,0,12,0"/>
                 </DockPanel>
             </Border>
         </Grid>

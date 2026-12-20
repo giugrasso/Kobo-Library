@@ -46,6 +46,94 @@ public sealed record KoboLibraryComparison(
     public IReadOnlyList<KoboCatalogBook> UncertainDeviceList => UncertainDevice ?? [];
 }
 
+/// <summary>Rapprochement prudent complémentaire (PUR, sans E/S) : détecte un
+/// titre proche (préfixe ou inclusion au mot près) et un auteur compatible
+/// quand <see cref="KoboBookMatcher"/> ne renvoie rien d'exploitable. Ne crée
+/// JAMAIS d'association : produit uniquement une suggestion à confirmer
+/// (score 70) pour présenter l'incertitude et éviter un transfert en double.
+/// Le score 40 de <see cref="KoboBookMatcher"/> (« ISBN différents — édition
+/// différente ») est explicitement écarté : deux ISBN distincts ne sont pas
+/// une correspondance.</summary>
+public static class KoboSimilarity
+{
+    public const int FuzzyScore = 70;
+    public const int FuzzySubstringScore = 60;
+
+    /// <summary>Vrai pour une suggestion « édition différente » (score 40) qui
+    /// ne doit jamais servir de preuve de correspondance ni bloquer un
+    /// transfert.</summary>
+    public static bool IsDifferentEditionSuggestion(KoboMatchSuggestion suggestion) =>
+        suggestion.Score <= 40 ||
+        suggestion.Reason.Contains("édition différente", StringComparison.OrdinalIgnoreCase);
+
+    public static KoboMatchSuggestion? FindFuzzyCandidate(
+        Book local, IReadOnlyList<KoboCatalogBook> entries)
+    {
+        var localTitle = KoboBookMatcher.Normalize(local.Title);
+        var localAuthor = KoboBookMatcher.Normalize(local.Author);
+        if (localTitle.Length < 8 || localAuthor.Length < 3)
+            return null;
+
+        KoboMatchSuggestion? best = null;
+        foreach (var entry in entries)
+        {
+            if (entry.Status == KoboCatalogItemStatus.Technical)
+                continue;
+            var title = KoboBookMatcher.Normalize(entry.Title);
+            var author = KoboBookMatcher.Normalize(entry.Author);
+            if (title.Length < 8 || author.Length < 3)
+                continue;
+            var titleScore = TitleCloseness(localTitle, title);
+            if (titleScore == 0 || !AuthorCompatible(localAuthor, author))
+                continue;
+
+            var relation = titleScore >= FuzzyScore ? "préfixe" : "inclusion";
+            var suggestion = new KoboMatchSuggestion(
+                local.Id, local.Title, entry.ContentId, entry.Title, titleScore,
+                $"titre proche ({relation}) + auteur compatible — suggestion à confirmer, aucune association automatique");
+            if (best is null || suggestion.Score > best.Score ||
+                (suggestion.Score == best.Score && title.Length < best.DeviceTitle.Length))
+                best = suggestion;
+        }
+        return best;
+    }
+
+    /// <summary>Compare deux titres normalisés : égalité ou préfixe au mot
+    /// près = score fort (70) ; inclusion au mot près = score plus faible
+    /// (60) pour ne pas confondre un titre avec un autre titre plus long qui
+    /// le contient seulement (ex. « Le Pumpkin Spice Café » ne doit pas être
+    /// rapproché de « La boulangerie… avec le Pumpkin Spice Café »).</summary>
+    private static int TitleCloseness(string a, string b)
+    {
+        if (a == b)
+            return FuzzyScore;
+        var shorter = a.Length <= b.Length ? a : b;
+        var longer = a.Length <= b.Length ? b : a;
+        if (shorter.Length < 8)
+            return 0;
+        if (longer.StartsWith(shorter, StringComparison.Ordinal) &&
+            (longer.Length == shorter.Length || longer[shorter.Length] == ' '))
+            return FuzzyScore;
+        if (longer.Contains(" " + shorter + " ", StringComparison.Ordinal)
+            || longer.EndsWith(" " + shorter, StringComparison.Ordinal))
+            return FuzzySubstringScore;
+        return 0;
+    }
+
+    private static bool AuthorCompatible(string local, string device)
+    {
+        if (local == device)
+            return true;
+        var shorter = local.Length <= device.Length ? local : device;
+        var longer = local.Length <= device.Length ? device : local;
+        if (shorter.Length < 3)
+            return false;
+        return longer.StartsWith(shorter + " ", StringComparison.Ordinal)
+            || longer.EndsWith(" " + shorter, StringComparison.Ordinal)
+            || longer.Contains(" " + shorter + " ", StringComparison.Ordinal);
+    }
+}
+
 /// <summary>Comparaison PURE (aucune E/S, aucun SQL) entre les ouvrages locaux
 /// et le catalogue lu sur la liseuse. Un livre n'est « associé » (installé)
 /// que si l'entrée Kobo correspondante est PHYSIQUEMENT présente ; les entrées
@@ -116,7 +204,37 @@ public static class KoboLibraryComparisonService
         var presentDeviceBooks = present
             .Select(d => new DeviceBook(d.ContentId, d.Title, d.Author, d.Isbn))
             .ToList();
-        var (_, suggestions) = KoboBookMatcher.Match(unlinkedLocal, presentDeviceBooks);
+        var (autoLinks, matcherSuggestions) = KoboBookMatcher.Match(unlinkedLocal, presentDeviceBooks);
+
+        // Suggestions finales : celles du matcher (sauf « édition différente »
+        // score 40 remplacée si un titre proche + auteur compatible existe) +
+        // rapprochement prudent titre proche pour les ouvrages sans candidat.
+        var suggestionsByLocal = new Dictionary<long, KoboMatchSuggestion>();
+        foreach (var suggestion in matcherSuggestions)
+        {
+            if (!KoboSimilarity.IsDifferentEditionSuggestion(suggestion))
+                suggestionsByLocal[suggestion.LocalBookId] = suggestion;
+        }
+        foreach (var local in unlinkedLocal)
+        {
+            if (autoLinks.ContainsKey(local.Id) || suggestionsByLocal.ContainsKey(local.Id))
+                continue;
+            var fuzzy = KoboSimilarity.FindFuzzyCandidate(local, present);
+            if (fuzzy is not null)
+            {
+                suggestionsByLocal[local.Id] = fuzzy;
+                continue;
+            }
+            // Conserver l'avertissement « édition différente » s'il existe,
+            // sans l'utiliser comme correspondance.
+            var editionDifferent = matcherSuggestions.FirstOrDefault(s => s.LocalBookId == local.Id);
+            if (editionDifferent is not null)
+                suggestionsByLocal[local.Id] = editionDifferent;
+        }
+        var suggestions = suggestionsByLocal.Values
+            .OrderByDescending(s => s.Score)
+            .ThenBy(s => s.LocalTitle, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
 
         return new KoboLibraryComparison(
             matched, localOnly, deviceOnly, suggestions,

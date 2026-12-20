@@ -145,6 +145,15 @@ y compris pour les références sans fichier local), mais l'auto-lien
   (`KindReferenceCandidate`, référence sans fichier local ou fichier
   introuvable) : le transfert est alors **suspendu** et l'incertitude
   présentée, sans association automatique ;
+- le score 40 de `KoboBookMatcher` (« ISBN différents — édition différente »)
+  est explicitement **ignoré** comme correspondance (`KoboSimilarity`) : deux
+  ISBN distincts ne bloquent pas un transfert ; un rapprochement prudent
+  titre proche (préfixe au mot près = score 70 prioritaire, inclusion au mot
+  près = score 60) + auteur compatible est utilisé pour détecter les titres
+  locaux abrégés face aux titres complets Kobo (ex. « Le Pumpkin Spice Café »
+  vs « Le Pumpkin Spice Café: … ») et éviter les doublons ; les suggestions
+  fusionnées import + comparaison sont affichées avec bouton « Associer… »
+  (confirmation explicite, écriture locale uniquement) ;
 - un même livre local n'apparaît qu'une fois et une entrée candidate n'est pas
   répétée dans les listes « liseuse seule » (prévention des doublons) ;
 - les références non liées et entrées incertaines sont listées séparément
@@ -176,6 +185,16 @@ Fichier `KoboLibrary.Tests/KoboCatalogClassificationTests.cs` :
 11. `PlanTransfertSuspendLeTransfertSiUnLivrePhysiqueCorrespondDeja`
     (anti-doublon, un seul élément par livre local) ;
 12. `PlanTransfertSuspendSiUnFichierReferenceEstIntrouvable`.
+
+Validation réelle du 20/12/2026 sur la Clara BW : voir
+`docs/kobo-validation-fonctionnelle-reelle.md` (17 livres physiquement
+présents sur 27 entrées `ContentType=6`, 10 références non téléchargées,
+0 fichier introuvable, 0 indéterminé, 2 302 contenus techniques ; corrections
+du rapprochement `KoboSimilarity`, des ComboBox/TabItem et de l'ISBN à
+l'import ; 311 tests verts). Tests supplémentaires associés :
+`PlanTransfertIgnoreEditionDifferenteSansCorrespondanceReelle`,
+`ComparaisonEtPlanDetectentUnTitreProcheSansAssociationAutomatique`,
+`RapprochementTitreProchePrefereLePrefixeAUneSimpleInclusion`.
 
 Tests existants adaptés : `KoboDatabaseBuilder` (colonnes `BookID`,
 `DateCreated`, `IsDownloaded`, `Accessibility` ; création automatique des

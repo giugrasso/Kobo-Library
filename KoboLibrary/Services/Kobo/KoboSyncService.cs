@@ -144,11 +144,16 @@ public sealed class KoboSyncService
             var transferPlan = KoboTransferPlanner.Build(localBooks, catalog.Books, comparison);
             warnings += catalog.Warnings.Count;
 
+            var suggestionCount = import.Suggestions
+                .Select(s => (s.LocalBookId, s.DeviceContentId))
+                .Concat(comparison.Suggestions.Select(s => (s.LocalBookId, s.DeviceContentId)))
+                .Distinct()
+                .Count();
             var details =
                 $"Schéma : {assessment.Status} ({assessment.Family}, DbVersion {schema.DbVersion?.ToString() ?? "?"}) · " +
                 $" WAL : {(schema.WalSidecarFiles.Count > 0 ? string.Join(", ", schema.WalSidecarFiles.Select(Path.GetFileName)) : "aucun")} · " +
                 $"{import.ReadingStates} état(s) de lecture, {import.Annotations} annotation(s), {import.Words} mot(s), " +
-                $"{import.AutoLinks.Count} lien(s) automatique(s), {import.Suggestions.Count} suggestion(s) · " +
+                $"{import.AutoLinks.Count} lien(s) automatique(s), {suggestionCount} suggestion(s) · " +
                 $"Catalogue liseuse : {catalog.PresentCount} livre(s) physiquement présent(s), " +
                 $"{catalog.ReferenceWithoutLocalFileCount} référence(s) sans fichier local " +
                 $"({catalog.RemoteOrNotDownloadedCount} non téléchargée(s) établie(s)), " +

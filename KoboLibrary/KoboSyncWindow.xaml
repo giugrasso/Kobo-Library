@@ -13,17 +13,34 @@
             <Setter Property="Padding" Value="0"/>
         </Style>
         <Style x:Key="TabItemDark" TargetType="TabItem">
-            <Setter Property="Foreground" Value="{StaticResource TextBrush}"/>
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}"/>
             <Setter Property="Background" Value="#191D25"/>
             <Setter Property="BorderBrush" Value="#252B35"/>
             <Setter Property="Padding" Value="14,8"/>
-            <Style.Triggers>
-                <Trigger Property="IsSelected" Value="True">
-                    <Setter Property="Background" Value="#20384A"/>
-                    <Setter Property="Foreground" Value="#8FD2FA"/>
-                    <Setter Property="FontWeight" Value="SemiBold"/>
-                </Trigger>
-            </Style.Triggers>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1,1,1,0"
+                                CornerRadius="5,5,0,0" Padding="{TemplateBinding Padding}"
+                                Margin="0,0,2,0">
+                            <ContentPresenter ContentSource="Header"
+                                              TextElement.Foreground="{TemplateBinding Foreground}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#20384A"/>
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#2A4A66"/>
+                                <Setter Property="Foreground" Value="#8FD2FA"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Foreground" Value="{StaticResource TextBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
         <Style x:Key="SectionTitle" TargetType="TextBlock">
             <Setter Property="FontSize" Value="10"/>
@@ -66,7 +83,7 @@
                            Foreground="{StaticResource MutedBrush}" Margin="0,0,10,0"/>
                 <ComboBox x:Name="DeviceCombo" Grid.Column="1" Height="34" VerticalContentAlignment="Center"
                           Background="#202630" Foreground="{StaticResource TextBrush}"
-                          DisplayMemberPath="DisplayLabel" SelectionChanged="DeviceCombo_SelectionChanged"/>
+                          SelectionChanged="DeviceCombo_SelectionChanged"/>
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="10,0,0,0">
                     <Button x:Name="RefreshDevicesButton" Content="⟳  Actualiser" Background="#2B3543"
                             Padding="12,7" Click="RefreshDevicesButton_Click"
@@ -125,27 +142,26 @@
             <TabItem Header="Catalogue liseuse" Style="{StaticResource TabItemDark}">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="14">
                     <StackPanel>
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
+                        <StackPanel>
                             <TextBlock x:Name="CatalogSummaryText" Text="Aucun catalogue chargé."
-                                       Style="{StaticResource SectionTitle}" VerticalAlignment="Center"
-                                       TextWrapping="Wrap"/>
-                            <ComboBox x:Name="CatalogFilterCombo" Grid.Column="1" Width="290" Height="30"
-                                      Margin="12,0,0,0" VerticalContentAlignment="Center"
-                                      Background="#202630" Foreground="{StaticResource TextBrush}"
-                                      SelectionChanged="CatalogFilterCombo_SelectionChanged"
-                                      ToolTip="Filtrer les entrées du catalogue par statut de présence">
-                                <ComboBoxItem Content="Tous les livres (hors technique)" IsSelected="True"/>
-                                <ComboBoxItem Content="Présents physiquement"/>
-                                <ComboBoxItem Content="Références sans fichier local"/>
-                                <ComboBoxItem Content="Fichiers introuvables"/>
-                                <ComboBoxItem Content="Indéterminés"/>
-                                <ComboBoxItem Content="Contenus techniques (exclus)"/>
-                            </ComboBox>
-                        </Grid>
+                                       Style="{StaticResource SectionTitle}" TextWrapping="Wrap"/>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+                                <TextBlock Text="FILTRE" Style="{StaticResource SectionTitle}"
+                                           VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                <ComboBox x:Name="CatalogFilterCombo" Width="290" Height="30"
+                                          VerticalContentAlignment="Center"
+                                          Background="#202630" Foreground="{StaticResource TextBrush}"
+                                          SelectionChanged="CatalogFilterCombo_SelectionChanged"
+                                          ToolTip="Filtrer les entrées du catalogue par statut de présence">
+                                    <ComboBoxItem Content="Tous les livres (hors technique)" IsSelected="True"/>
+                                    <ComboBoxItem Content="Présents physiquement"/>
+                                    <ComboBoxItem Content="Références sans fichier local"/>
+                                    <ComboBoxItem Content="Fichiers introuvables"/>
+                                    <ComboBoxItem Content="Indéterminés"/>
+                                    <ComboBoxItem Content="Contenus techniques (exclus)"/>
+                                </ComboBox>
+                            </StackPanel>
+                        </StackPanel>
                         <TextBlock x:Name="CatalogFilterNoteText" TextWrapping="Wrap" FontSize="11"
                                    Foreground="{StaticResource MutedBrush}" Margin="0,8,0,0"/>
                         <TextBlock x:Name="CatalogEmptyText" Foreground="{StaticResource MutedBrush}"

@@ -114,7 +114,11 @@ non testée sur une vraie Clara BW ne doit pas être présentée comme disponibl
   écriture — n'efface jamais une valeur liseuse avec une valeur locale vide ;
   suspend tout transfert si une correspondance existe déjà sur un livre
   présent (`KindExistingCandidate`) ou une entrée non physique
-  (`KindReferenceCandidate`), anti-doublon, un seul élément par livre local),
+  (`KindReferenceCandidate`), anti-doublon, un seul élément par livre local ;
+  `KoboSimilarity` ignore le score 40 « ISBN différents — édition différente »
+  et ajoute un rapprochement prudent titre proche : préfixe au mot près = 70
+  prioritaire, inclusion = 60, + auteur compatible ; utilisé par la
+  comparaison (suggestions) et le plan, sans association automatique),
   `KoboDeviceIdentityParser` + `KoboVersionFile`,
   `KoboReplacementWriter` (écriture des métadonnées par fichier de
   remplacement indépendant : identité **post-remplacement informative** —
@@ -384,8 +388,15 @@ désactiver le nullable pour les faire disparaître.
   tests ; l'application construit toujours le statut via
   `KoboCatalogClassifier`. La copie `Samples/kobo/KoboReader.sqlite` sans
   dossiers `Auteur/...` classe logiquement les 17 références `file://` en
-  `FileMissing` ; ne pas en déduire l'état réel du volume `D:` (non lu).
-  Voir `docs/kobo-classification-catalogue.md`.
+  `FileMissing` ; ne pas en déduire l'état réel du volume `D:` (vérifié le
+  20/12/2026 : les 17 fichiers existent bien sur la Clara BW réelle).
+  Voir `docs/kobo-classification-catalogue.md` et
+  `docs/kobo-validation-fonctionnelle-reelle.md`.
+- Import EPUB — `EpubImportService` doit recopier **tous** les champs OPF dans
+  `Book`, notamment `Isbn = metadata.Isbn` (oubli corrigé le 20/12/2026 : la
+  fiche du livre importé affichait un ISBN vide malgré un OPF valide ; test
+  `ImportFiles_ConserveLisbnDeclareDansLopf`). Vérifier ce mapping lors de
+  toute évolution de `EpubMetadata`.
 - Kobo — `KoboContentWriter.FailBatch` doit laisser une ligne d'audit même
   pour un échec survenant **avant** l'ouverture du lot (liseuse absente, base
   verrouillée, ouverture impossible) : il appelle `StartBatch` (idempotent,
@@ -527,7 +538,26 @@ volume) / références sans fichier local / contenus distants ou non télécharg
 liseuse » limité aux fichiers confirmés, filtres dans l'onglet Catalogue,
 comparaison et plan de transfert adaptés (aucune auto-association d'une
 référence, anti-doublon, transfert suspendu en cas de correspondance déjà
-présente). Documentation : `docs/kobo-classification-catalogue.md`. **Suite
-complète : 307 tests réussis / 307** (0 échec, 0 ignoré, ~32 s), dont
-`KoboCatalogClassificationTests` (12). Aucune écriture sur la Kobo, aucune
-suppression d'entrée, aucun changement du writer ni des sauvegardes.
+présente). Documentation : `docs/kobo-classification-catalogue.md`.
+Étape 6 sexies (validation fonctionnelle réelle du 20/12/2026, rapport
+`docs/kobo-validation-fonctionnelle-reelle.md`) : Clara BW `P365692007761`
+(D: / KOBOeReader / FAT32 / 4.9.77 build 4.46.23852 / DbVersion 176)
+validée en lecture seule — 27 entrées ContentType=6 : **17 livres
+physiquement présents** (fichiers .kepub.epub réellement sondés sur D:),
+**10 références non téléchargées** (`IsDownloaded=false`), 0 fichier
+introuvable, 0 indéterminé, 2 302 contenus techniques exclus ; SHA-256 de
+`KoboReader.sqlite` sur D: inchangé (`ce951234…67fbd`), seul le mtime du
+sidecar `-shm` existant a été rafraîchi par SQLite en lecture seule ;
+bibliothèque locale restaurée à l'identique après tests (SHA `b023915a…4ae`),
+sauvegardes intactes. Défauts corrigés pendant la validation : ComboBox/TabItem
+sombres, `KoboDeviceInfo.ToString()` = `DisplayLabel`, mise en page
+catalogue/pied de page, rapprochement plan (score 40 écarté, titre proche
+préfixe 70 > inclusion 60, suggestions fusionnées/compteur), et
+`EpubImportService` qui omettait de recopier `metadata.Isbn` dans `Book`.
+Documentation : `docs/kobo-classification-catalogue.md`,
+`docs/kobo-validation-fonctionnelle-reelle.md`. **Suite complète : 311 tests
+réussis / 311** (0 échec, 0 ignoré, ~32 s), dont `KoboReplacementWriterTests`
+(24), `KoboBackupTests` (11), `KoboDeviceIdentityTests` (5),
+`KoboCatalogTests` (5), `KoboCatalogClassificationTests` (15). Aucune écriture
+sur la Kobo, aucune suppression d'entrée, aucun changement du writer ni des
+sauvegardes, aucun push.

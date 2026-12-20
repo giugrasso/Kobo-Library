@@ -18,6 +18,11 @@ public sealed record KoboDeviceInfo(
     public string DisplayLabel =>
         string.IsNullOrEmpty(VolumeLabel) ? $"Kobo ({DrivePath})" : $"{VolumeLabel} ({DrivePath})";
 
+    /// <summary>Affichage par défaut du record dans les contrôles (ComboBox
+    /// notamment) : le libellé lisible, jamais le « ToString » technique du
+    /// record avec tous les champs.</summary>
+    public override string ToString() => DisplayLabel;
+
     /// <summary>Version du firmware avec build si connus (ex. « 4.9.77 (build 4.46.23852) »).</summary>
     public string FirmwareLabel
     {

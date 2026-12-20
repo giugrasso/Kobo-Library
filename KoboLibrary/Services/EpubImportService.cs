@@ -115,6 +115,7 @@ public sealed class EpubImportService
                 : Book.PlaceholderAuthor,
             Series = metadata.Series ?? "",
             VolumeNumber = metadata.VolumeNumber ?? "",
+            Isbn = metadata.Isbn,
             Identifier = metadata.Identifier,
             Language = metadata.Language,
             Publisher = metadata.Publisher,

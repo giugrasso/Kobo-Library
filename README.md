@@ -216,6 +216,19 @@ même niveau de confidentialité qu'une variable d'environnement Windows.
   réelle de la base** (diagnostic du 19/12/2026 : `KoboRealDatabaseWriteTests`
   réellement joué et réussi, base de la liseuse vérifiée inchangée), bloqué
   en attente de la validation du rapport `docs/kobo-rapport-lot-a.md`.
+  **Validation fonctionnelle réelle du 20/12/2026** (rapport
+  `docs/kobo-validation-fonctionnelle-reelle.md`) : sur la Clara BW
+  `P365692007761` (D:, firmware 4.9.77 build 4.46.23852), 17 livres
+  physiquement présents sur 27 entrées `ContentType=6` (fichiers `.kepub.epub`
+  réellement vérifiés sur D:), 10 références non téléchargées
+  (`IsDownloaded=false`), 0 fichier introuvable, 0 indéterminé, 2 302 contenus
+  techniques exclus ; `KoboReader.sqlite` inchangé (SHA-256 identique), aucun
+  transfert/remplacement, sauvegardes et bibliothèque locale restaurées à
+  l'identique après les tests. Corrections issues de cette validation :
+  rapprochement transfert (score « édition différente » ignoré, titre proche
+  préfixe/inclusion pour éviter les doublons), ComboBox/onglets sombres,
+  libellé périphérique lisible, mise en page catalogue/pied de page et
+  persistance de l'ISBN OPF à l'import.
   Le writer de remplacement contrôlé (fichier de travail indépendant puis
   `File.Move(overwrite:true)`) est adapté à FAT32 : l'identité de fichier
   après remplacement est **informative** (elle change au move sur FAT32),
