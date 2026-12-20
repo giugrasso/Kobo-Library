@@ -139,7 +139,9 @@ public sealed class KoboDatabaseBuilder : IDisposable
         int timeSpentReading = 0,
         string lastTimeStartedReading = "",
         string chapterId = "",
-        string imageId = "")
+        string imageId = "",
+        string series = "",
+        string seriesNumber = "")
     {
         EnsureSchema();
         using var connection = OpenWrite();
@@ -157,6 +159,8 @@ public sealed class KoboDatabaseBuilder : IDisposable
             ("LastTimeStartedReading", "$started"),
             ("ChapterIDBookmarked", "$chapter"),
             ("ImageId", "$image"),
+            ("Series", "$series"),
+            ("SeriesNumber", "$seriesNumber"),
         };
         var columns = new List<string> { "ContentID", "ContentType" };
         var values = new List<string> { "$contentId", "'6'" };
@@ -183,6 +187,8 @@ public sealed class KoboDatabaseBuilder : IDisposable
         command.Parameters.AddWithValue("$started", lastTimeStartedReading);
         command.Parameters.AddWithValue("$chapter", chapterId);
         command.Parameters.AddWithValue("$image", imageId);
+        command.Parameters.AddWithValue("$series", series);
+        command.Parameters.AddWithValue("$seriesNumber", seriesNumber);
         command.ExecuteNonQuery();
     }
 

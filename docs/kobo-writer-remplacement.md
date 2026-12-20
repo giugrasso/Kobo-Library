@@ -5,6 +5,21 @@
 `docs/kobo-tests-automatises.md` (commit `344e697`) et
 `docs/kobo-analyse-mecanisme-ecriture.md` (commit `e1c5fc8`).
 
+> **Mise à jour du 20 décembre 2026 (compatibilité FAT32)** : l'identité de
+> fichier **après** remplacement n'est plus une condition de réussite — elle
+> est uniquement tracée dans les étapes (`Information identité : … information
+> non bloquante`). Les contrôles post-remplacement ont été **renforcés** :
+> taille, SHA-256, `integrity_check`, schéma `Known` + `DbVersion` explicites,
+> ligne `content` attendue (colonnes modifiées et non concernées), `COUNT(*)`
+> total et nombre de livres `ContentType='6'`, dumps `Bookmark`/`WordList`,
+> `journal_mode`, absence de sidecars `-wal`/`-shm`/`-journal`, **re-vérification
+> indépendante de la sauvegarde préopération** (fichier, manifeste,
+> `VerifyBackup`, chemin distinct de la cible, absence de sidecars), puis
+> re-contrôle du SHA-256/taille après diagnostic. L'absence de propriétaire
+> Windows / de sidecar / de fenêtre stable reste un indice, pas une preuve de
+> fermeture de Nickel. Les validations réelles sur la Clara BW n'ont pas été
+> rejouées après cette adaptation.
+
 **État de sécurité : `DeviceWritesAllowed` reste `false`. Le writer de
 remplacement n'est câblé sur aucune interface (aucun bouton, aucune commande,
 aucun appel depuis `MainWindow`/`KoboSyncWindow`) ; il n'est exercé que par les
@@ -94,7 +109,7 @@ Fichier `KoboLibrary/Services/Kobo/KoboWindowsFileGuard.cs` (interne) :
 | # | Étape et comportement | Refus / code |
 |---|---|---|
 | 1 | **Validation requête/chemin/cible** : requête non nulle, `Device.DatabasePath` absolu, fichier existant, `Book.KoboContentId` renseigné | `requete-invalide`, `chemin-invalide`, `cible-absente` |
-| 2 | **Sidecars** : si `-wal` ou `-shm` existe (même 0 o) **avant toute ouverture SQLite**, refus immédiat ; revérification après chaque diagnostic | `sidecars-presents` |
+| 2 | **Sidecars** : si `-wal`, `-shm` ou `-journal` existe (même 0 o) **avant toute ouverture SQLite**, refus immédiat ; revérification après chaque diagnostic | `sidecars-presents` |
 | 3 | **Diagnostics en ReadWrite sans écriture** : `_connections.OpenForDiagnostics(device)` + `KoboDatabaseInspector.Inspect(connection, null)` ; jamais `Mode=ReadOnly`. Vérification des sidecars après fermeture | `cible-absente`, `cible-inaccessible`, `integrite-en-echec` |
 | 4 | **Intégrité SQLite + schéma** : `KoboSchemaAdapter` exige `Known` ; `PRAGMA integrity_check = ok` ; `DbVersion` présente > 0 ; mode journal relevé | `schema-incompatible`, `integrite-en-echec` |
 | 5 | **Deux snapshots stables** : snapshot 1 (taille, SHA-256, identité, mtime UTC, sidecars absents), crochet de test interne éventuel, attente `SnapshotStabilityDelay`, snapshot 2 ; refus si l'un des champs diffère, si un sidecar apparaît ou si SHA/identité indisponible | `snapshots-instantanes`, `sidecars-presents` |
@@ -109,7 +124,7 @@ Fichier `KoboLibrary/Services/Kobo/KoboWindowsFileGuard.cs` (interne) :
 | 13 | **Dernière vérification avant remplacement** : cible existante, sidecars absents, aucun détenteur Windows (RM + exclusive), snapshot final strictement égal au snapshot initial (taille/SHA-256/identité/mtime/sidecars), copie de travail existante, sans sidecar, SHA-256/taille/identité inchangés depuis l'empreinte, même volume | `cible-modifiee`, `sidecars-presents`, `detenteur-windows`, `copie-travail`, `volume-different` |
 | 14 | **Remplacement atomique unique** : `File.Move(workingPath, targetPath, overwrite: true)` — un seul appel ; échec (`IOException`/`UnauthorizedAccessException`) = refus, cible intacte | `remplacement-refuse` |
 | 15 | **Aucun renommage ni suppression préalables** : jamais de `File.Move` de la cible, jamais de `File.Delete` de la cible, aucune copie par-dessus, aucun retrait de sidecar appareil | — |
-| 16 | **Vérification après remplacement** : absence de `-wal`/`-shm`, identité de la cible = identité de la copie de travail avant move, taille et SHA-256 = empreinte finale, `integrity_check = ok`, mode journal conservé, ligne `content` = état attendu (Title modifié, toutes les autres colonnes identiques), `COUNT(*) content` inchangé, `Bookmark`/`WordList` identiques, aucun sidecar après le diagnostic | `verification-apres` |
+| 16 | **Vérification après remplacement** : absence de `-wal`/`-shm`/`-journal`, **identité post-remplacement informative seulement** (FAT32 la change au move), taille et SHA-256 = empreinte finale, `integrity_check = ok`, schéma `Known` + `DbVersion` = valeurs d'avant, mode journal conservé, ligne `content` = état attendu (colonnes modifiées et non concernées identiques), `COUNT(*) content` et nombre de livres `ContentType='6'` inchangés, `Bookmark`/`WordList` identiques, aucun sidecar après le diagnostic, **sauvegarde préopération re-vérifiée** (fichier + manifeste + `VerifyBackup`, chemin ≠ cible), puis SHA-256/taille re-contrôlés après diagnostic | `verification-apres` |
 | 17 | **Journalisation** : chaque étape exécutée est ajoutée à `Steps` et au message du lot `KoboWriteBatches` ; chaque refus ajoute `REFUS [code] (étape) : motif`, statut `echec`, intégrité avant si connue ; succès : statut `succes`, intégrité avant/après `ok`, une entrée `KoboWriteJournal` par colonne modifiée (ancienne/nouvelle valeur, `DbVersion`, `SyncId`) ; une panne de journal local est signalée dans le message sans masquer un échec ou un succès déjà acté | — |
 | 18 | **Nettoyage** : en `finally`, suppression **uniquement** du fichier de travail créé et de ses éventuels `-wal`/`-shm`/`-journal` (jamais la cible, jamais la sauvegarde, jamais son manifeste, jamais un fichier préexistant). En cas d'échec après remplacement, la sauvegarde vérifiée reste intacte et restaurable | — |
 
@@ -168,12 +183,13 @@ future couche MVVM ; `FailureStep` nomme l'étape (`validation-chemin`,
    exclusive sont des indices heuristiques, pas une preuve que Nickel a libéré
    la base. La fenêtre de course entre la dernière vérification et le move
    (TOCTOU) subsiste.
-2. **Sémantique USB MSC/FAT32 inconnue** : validé sur NTFS `C:` synthétique
-   uniquement. Le comportement de `File.Move(overwrite:true)` sur le volume de
-   la liseuse, face à Nickel ou à une éjection USB, n'est pas testé ; si le
-   volume ne préserve pas l'identité de fichier au remplacement, la
-   post-vérification échouera (refus) et la sauvegarde restera la voie de
-   restauration.
+2. **Sémantique USB MSC/FAT32** : l'adaptation FAT32 est implémentée et
+   couverte par des tests synthétiques (identité modifiée même contenu →
+   succès ; identité différente source/ancienne destination → succès ; SHA
+   incorrect, cible absente, tiers, sauvegarde invalidée, sidecar `-journal`
+   → refus). Le comportement réel de `File.Move(overwrite:true)` sur le volume
+   FAT32 de la liseuse, face à Nickel ou à une éjection USB, n'a pas été
+   rejoué sur la Clara BW ; la fermeture de Nickel reste non démontrée.
 3. **Échec de vérification après remplacement** : si un tiers altère la cible
    entre le move et la vérification (ou si le firmware agit), le writer
    retourne un échec `verification-apres` et **ne prétend pas au succès** ; la

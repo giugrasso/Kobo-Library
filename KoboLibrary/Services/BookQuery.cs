@@ -31,16 +31,29 @@ public static class BookQuery
     /// <summary>Nom du groupe qui reçoit les livres sans auteur connu (toujours en dernier).</summary>
     public const string UnknownAuthorGroupName = "Auteur inconnu";
 
-    /// <summary>Conserve les livres dont le titre ou l'auteur contient la recherche (insensible à la casse).</summary>
+    /// <summary>Conserve les livres dont le titre, l'auteur, la série, l'ISBN
+    /// (avec ou sans tirets), l'éditeur, la langue ou les notes contiennent la
+    /// recherche (insensible à la casse).</summary>
     public static IEnumerable<Book> Filter(IEnumerable<Book> books, string? search)
     {
         ArgumentNullException.ThrowIfNull(books);
         if (string.IsNullOrWhiteSpace(search))
             return books;
 
-        return books.Where(b => b.Title.Contains(search, StringComparison.OrdinalIgnoreCase)
-                             || b.Author.Contains(search, StringComparison.OrdinalIgnoreCase));
+        var term = search.Trim();
+        return books.Where(b =>
+            Contains(b.Title, term)
+            || Contains(b.Author, term)
+            || Contains(b.Series, term)
+            || Contains(b.Isbn, term)
+            || Contains(b.Publisher, term)
+            || Contains(b.Language, term)
+            || Contains(b.Notes, term)
+            || (b.Isbn is { Length: > 0 } isbn && Contains(isbn.Replace("-", "").Replace(" ", ""), term.Replace("-", "").Replace(" ", ""))));
     }
+
+    private static bool Contains(string? value, string term) =>
+        !string.IsNullOrEmpty(value) && value.Contains(term, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Applique le tri choisi ; « Récemment ajouté » = du plus récent au plus ancien.</summary>
     public static IOrderedEnumerable<Book> Sort(IEnumerable<Book> books, BookSort sort)

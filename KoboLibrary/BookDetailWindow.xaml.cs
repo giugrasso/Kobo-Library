@@ -53,6 +53,7 @@ public partial class BookDetailWindow : Window
         PublishedDateBox.Text = book.PublishedDate ?? "";
         DescriptionBox.Text = book.Description ?? "";
         NotesBox.Text = book.Notes;
+        FavoriteCheckBox.IsChecked = book.IsFavorite;
 
         InitialsText.Text = book.Initials;
         FilePathText.Text = book.FilePath;
@@ -138,6 +139,7 @@ public partial class BookDetailWindow : Window
         _book.PublishedDate = NullIfEmpty(PublishedDateBox.Text);
         _book.Description = NullIfEmpty(DescriptionBox.Text);
         _book.Notes = NotesBox.Text.Trim();
+        _book.IsFavorite = FavoriteCheckBox.IsChecked == true;
 
         // Badges d'enrichissement : activés seulement si des métadonnées (ou une
         // couverture) fournisseur ont été appliquées ET que l'utilisateur enregistre.

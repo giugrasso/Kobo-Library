@@ -391,7 +391,28 @@ public sealed class LibraryDatabase
             }
         }
 
-        // Étapes futures : if (version < 10) { ... } avec incrémentation de user_version.
+        if (version < 10)
+        {
+            using var transaction = connection.BeginTransaction();
+            try
+            {
+                using var command = connection.CreateCommand();
+                command.Transaction = transaction;
+                // Favori utilisateur (marquage local, indépendant de la liseuse).
+                command.CommandText = "ALTER TABLE Books ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0;";
+                command.ExecuteNonQuery();
+
+                SetUserVersion(connection, transaction, 10);
+                transaction.Commit();
+            }
+            catch
+            {
+                transaction.Rollback();
+                throw;
+            }
+        }
+
+        // Étapes futures : if (version < 11) { ... } avec incrémentation de user_version.
     }
 
     private static int ReadUserVersion(SqliteConnection connection)

@@ -277,7 +277,7 @@ public class BookRepositoryTests : IDisposable
         using (var command = connection.CreateCommand())
         {
             command.CommandText = "PRAGMA user_version;";
-            Assert.Equal(9L, (long)command.ExecuteScalar()!);
+            Assert.Equal(10L, (long)command.ExecuteScalar()!);
 
             command.CommandText = "PRAGMA table_info(Books);";
             var colonnes = new List<string>();
@@ -291,6 +291,7 @@ public class BookRepositoryTests : IDisposable
             Assert.Contains("cover_enriched", colonnes);
             Assert.Contains("kobo_content_id", colonnes);
             Assert.Contains("kobo_sync_state", colonnes);
+            Assert.Contains("is_favorite", colonnes);
         }
 
         // La base migrée reste utilisable par le dépôt.
@@ -306,12 +307,12 @@ public class BookRepositoryTests : IDisposable
         {
             using var command = connection.CreateCommand();
             command.CommandText = "PRAGMA user_version;";
-            Assert.Equal(9L, (long)command.ExecuteScalar()!);
+            Assert.Equal(10L, (long)command.ExecuteScalar()!);
 
             // Migration v7 : tables Kobo créées ; v8 : table des conflits +
             // colonnes de résolution (sync_status, conflict_reason, first_seen_at,
             // hidden, volume_id) ; v9 : journal des écritures lot A (lots et
-            // entrées par colonne modifiée).
+            // entrées par colonne modifiée) ; v10 : colonne is_favorite.
             command.CommandText = "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN " +
                 "('KoboReadingState', 'KoboAnnotations', 'KoboWords', 'KoboSyncHistory', 'KoboSyncConflicts', " +
                 "'KoboWriteBatches', 'KoboWriteJournal') ORDER BY name;";
@@ -378,5 +379,23 @@ public class BookRepositoryTests : IDisposable
         var loaded = Assert.Single(repository.GetAll());
         Assert.Equal("ffee00", loaded.ContentHash);
         Assert.False(repository.SetContentHash(9999, "ffee00"));
+    }
+
+    [Fact]
+    public void FavoriPersisteEtSeMetAJour()
+    {
+        var repository = CreateRepository();
+        var book = CreateBook("favori.epub");
+        book.IsFavorite = true;
+
+        repository.Add(book);
+
+        var loaded = Assert.Single(repository.GetAll());
+        Assert.True(loaded.IsFavorite);
+        Assert.True(repository.GetByFilePath(loaded.FilePath)!.IsFavorite);
+
+        loaded.IsFavorite = false;
+        Assert.True(repository.Update(loaded));
+        Assert.False(Assert.Single(repository.GetAll()).IsFavorite);
     }
 }

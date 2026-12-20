@@ -32,6 +32,10 @@ public sealed class Book : INotifyPropertyChanged
     /// <summary>Notes personnelles de l'ouvrage (migration v5).</summary>
     public string Notes { get; set; } = "";
 
+    /// <summary>Favori utilisateur (migration v10) — filtre « Favoris » de la
+    /// bibliothèque locale, sans lien avec la liseuse.</summary>
+    public bool IsFavorite { get; set; }
+
     /// <summary>Les métadonnées ont été appliquées depuis un fournisseur
     /// (Google Books / Open Library) — pilote le badge « Métadonnées
     /// importées » (migration v6). L'import brut d'un EPUB ne compte pas.</summary>

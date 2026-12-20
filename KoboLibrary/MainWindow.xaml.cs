@@ -37,6 +37,9 @@ public partial class MainWindow : Window
     // écraser une saisie non enregistrée quand le livre affiché ne change pas).
     private Book? _previewNotesBook;
 
+    // Filtre « Favoris » de la navigation (filtre local, sans lien avec Kobo).
+    private bool _favoritesOnly;
+
     // Style des boutons de navigation « ORGANISATION » de la sidebar.
     private static readonly Brush NavActiveBackground =
         (Brush)new BrushConverter().ConvertFromString("#20384A")!;
@@ -100,6 +103,13 @@ public partial class MainWindow : Window
         {
             // Copie des fichiers, lecture EPUB et écriture des couvertures : hors thread UI.
             result = await _import.ImportFilesAsync(dialog.FileNames);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(
+                $"Impossible d'importer les fichiers sélectionnés :\n{ex.Message}",
+                "Erreur d'import", MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
         }
         finally
         {
@@ -261,6 +271,28 @@ public partial class MainWindow : Window
     {
         if (sender is MenuItem { DataContext: Book book })
             OpenBookDetail(book);
+    }
+
+    /// <summary>Bascule le favori d'un ouvrage depuis le menu contextuel de la
+    /// vignette (persisté en base ; filtre « Favoris » de la sidebar).</summary>
+    private void ToggleFavoriteMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not MenuItem { DataContext: Book book })
+            return;
+
+        book.IsFavorite = !book.IsFavorite;
+        try
+        {
+            _library.Books.Update(book);
+            RefreshView();
+        }
+        catch (Exception ex)
+        {
+            book.IsFavorite = !book.IsFavorite;
+            MessageBox.Show(
+                $"Impossible d'enregistrer le favori pour « {book.Title} » :\n{ex.Message}",
+                "Erreur d'enregistrement", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
     }
 
     private void BookCard_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -438,9 +470,16 @@ public partial class MainWindow : Window
             {
                 DeviceStatusTitle.Text = "LISEUSE KOBO CONNECTÉE";
                 DeviceStatusText.Text = devices[0].DisplayLabel;
+                var identityBits = new List<string>();
+                if (!string.IsNullOrWhiteSpace(devices[0].FirmwareLabel))
+                    identityBits.Add($"firmware {devices[0].FirmwareLabel}");
+                if (!string.IsNullOrWhiteSpace(devices[0].SerialNumber))
+                    identityBits.Add($"série {devices[0].SerialNumber}");
                 DeviceStatusHint.Text = devices.Count > 1
                     ? $"{devices.Count} liseuses détectées."
-                    : "Prête pour la synchronisation (phase lecture seule).";
+                    : identityBits.Count > 0
+                        ? string.Join(" · ", identityBits) + " — synchronisation lecture seule."
+                        : "Prête pour la synchronisation (phase lecture seule).";
             }
             else
             {
@@ -487,7 +526,9 @@ public partial class MainWindow : Window
     }
     private void SortCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (IsInitialized) RefreshView();
+        if (!IsInitialized) return;
+        SyncNavigationButtons();
+        RefreshView();
     }
 
     private void GroupCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -497,17 +538,61 @@ public partial class MainWindow : Window
         RefreshView();
     }
 
-    // Les boutons « ORGANISATION » de la sidebar pilotent le regroupement de la grille.
-    private void AllBooksNavButton_Click(object sender, RoutedEventArgs e) => GroupCombo.SelectedIndex = 0;
-    private void AuthorsNavButton_Click(object sender, RoutedEventArgs e) => GroupCombo.SelectedIndex = 1;
-    private void SeriesNavButton_Click(object sender, RoutedEventArgs e) => GroupCombo.SelectedIndex = 2;
+    // Les boutons de la sidebar pilotent regroupement, tri et filtre Favoris.
+    private void AllBooksNavButton_Click(object sender, RoutedEventArgs e)
+    {
+        _favoritesOnly = false;
+        if (GroupCombo.SelectedIndex != 0)
+            GroupCombo.SelectedIndex = 0;
+        else
+        {
+            SyncNavigationButtons();
+            RefreshView();
+        }
+    }
 
-    /// <summary>Aligne l'apparence des boutons de navigation sur le regroupement sélectionné.</summary>
+    private void RecentNavButton_Click(object sender, RoutedEventArgs e)
+    {
+        _favoritesOnly = false;
+        if (GroupCombo.SelectedIndex != 0)
+            GroupCombo.SelectedIndex = 0;
+        if (SortCombo.SelectedIndex != 2)
+            SortCombo.SelectedIndex = 2;
+        SyncNavigationButtons();
+        RefreshView();
+    }
+
+    private void FavoritesNavButton_Click(object sender, RoutedEventArgs e)
+    {
+        _favoritesOnly = true;
+        if (GroupCombo.SelectedIndex != 0)
+            GroupCombo.SelectedIndex = 0;
+        SyncNavigationButtons();
+        RefreshView();
+    }
+
+    private void AuthorsNavButton_Click(object sender, RoutedEventArgs e)
+    {
+        _favoritesOnly = false;
+        GroupCombo.SelectedIndex = 1;
+    }
+
+    private void SeriesNavButton_Click(object sender, RoutedEventArgs e)
+    {
+        _favoritesOnly = false;
+        GroupCombo.SelectedIndex = 2;
+    }
+
+    /// <summary>Aligne l'apparence des boutons de navigation sur l'état courant.</summary>
     private void SyncNavigationButtons()
     {
-        SetNavButtonStyle(AllBooksNavButton, GroupCombo.SelectedIndex == 0);
-        SetNavButtonStyle(AuthorsNavButton, GroupCombo.SelectedIndex == 1);
-        SetNavButtonStyle(SeriesNavButton, GroupCombo.SelectedIndex == 2);
+        var groupingIndex = GroupCombo.SelectedIndex;
+        var sortIndex = SortCombo.SelectedIndex;
+        SetNavButtonStyle(AllBooksNavButton, !_favoritesOnly && groupingIndex == 0 && sortIndex != 2);
+        SetNavButtonStyle(RecentNavButton, !_favoritesOnly && groupingIndex == 0 && sortIndex == 2);
+        SetNavButtonStyle(FavoritesNavButton, _favoritesOnly);
+        SetNavButtonStyle(AuthorsNavButton, !_favoritesOnly && groupingIndex == 1);
+        SetNavButtonStyle(SeriesNavButton, !_favoritesOnly && groupingIndex == 2);
     }
 
     private void SetNavButtonStyle(Button button, bool active)
@@ -524,11 +609,16 @@ public partial class MainWindow : Window
         var sort = ParseSort((SortCombo?.SelectedItem as ComboBoxItem)?.Content?.ToString());
         var grouping = ParseGrouping((GroupCombo?.SelectedItem as ComboBoxItem)?.Content?.ToString());
 
-        var groups = BookQuery.Group(BookQuery.Sort(BookQuery.Filter(_books, search), sort), grouping);
+        var source = _favoritesOnly ? _books.Where(b => b.IsFavorite) : _books;
+        var groups = BookQuery.Group(BookQuery.Sort(BookQuery.Filter(source, search), sort), grouping);
 
         GroupsItems.ItemsSource = groups;
-        BookCountText.Text = $"VOTRE COLLECTION  ·  {_books.Count} LIVRE(S)";
-        UpdateEmptyState(groups.Sum(g => g.Books.Count), search);
+        var visibleCount = groups.Sum(g => g.Books.Count);
+        BookCountText.Text = visibleCount == _books.Count
+            ? $"VOTRE COLLECTION  ·  {_books.Count} LIVRE(S)"
+            : $"VOTRE COLLECTION  ·  {visibleCount} AFFICHÉ(S) SUR {_books.Count}";
+        UpdateLibrarySummary();
+        UpdateEmptyState(visibleCount, search);
 
         // Liste plate dans l'ordre d'affichage (plage Maj+clic) ; les ouvrages
         // masqués par le filtre ou supprimés quittent la sélection.
@@ -560,6 +650,22 @@ public partial class MainWindow : Window
         _ => BookGrouping.None
     };
 
+    /// <summary>Résumé du tableau de bord : livres, auteurs, séries, favoris.</summary>
+    private void UpdateLibrarySummary()
+    {
+        if (LibrarySummaryText is null) return;
+        var authors = _books.Select(b => b.Author)
+            .Where(a => !string.IsNullOrWhiteSpace(a))
+            .Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        var series = _books.Select(b => b.Series)
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .Select(s => s.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        var favorites = _books.Count(b => b.IsFavorite);
+        LibrarySummaryText.Text =
+            $"{_books.Count} livre(s)  ·  {authors} auteur(s)  ·  {series} série(s)  ·  {favorites} favori(s)";
+    }
+
     /// <summary>Affiche un message d'aide quand aucun livre n'est visible.</summary>
     private void UpdateEmptyState(int visibleCount, string? search)
     {
@@ -575,6 +681,13 @@ public partial class MainWindow : Window
             EmptyStateDescription.Text =
                 "Cliquez sur « Importer des EPUB » en haut à droite pour ajouter des livres. " +
                 "Les fichiers sont copiés dans le dossier de la bibliothèque, jamais déplacés ni modifiés.";
+        }
+        else if (_favoritesOnly && string.IsNullOrWhiteSpace(search))
+        {
+            EmptyStateTitle.Text = "Aucun favori";
+            EmptyStateDescription.Text =
+                "Marquez un ouvrage comme favori depuis son menu contextuel (clic droit) " +
+                "ou sa fiche pour le retrouver ici.";
         }
         else
         {
@@ -666,7 +779,7 @@ public partial class MainWindow : Window
 
     private void ShowPreview(Book book)
     {
-        PreviewTitleText.Text = book.Title;
+        PreviewTitleText.Text = book.IsFavorite ? $"★ {book.Title}" : book.Title;
         PreviewAuthorText.Text = DashIfEmpty(book.Author);
         PreviewSeriesText.Text = string.IsNullOrEmpty(book.SeriesLabel) ? "—" : book.SeriesLabel;
         PreviewPublisherText.Text = DashIfEmpty(book.Publisher);

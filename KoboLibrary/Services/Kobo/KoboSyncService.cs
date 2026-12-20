@@ -14,7 +14,14 @@ public sealed record KoboSyncResult(
     KoboSchemaAssessment? Assessment,
     KoboImportReport? Import,
     IReadOnlyList<string> Conflicts,
-    string Message);
+    string Message,
+    KoboCatalogReadResult? Catalog = null,
+    KoboLibraryComparison? Comparison = null,
+    KoboTransferPlan? TransferPlan = null);
+
+/// <summary>Résultat d'une association manuelle locale d'un ouvrage vers un
+/// livre de la liseuse (écriture locale uniquement — jamais sur la liseuse).</summary>
+public sealed record KoboManualLinkResult(bool Success, string Message);
 
 /// <summary>
 /// Orchestration de la synchronisation Kobo — SEULE porte d'entrée pour
@@ -36,6 +43,7 @@ public sealed class KoboSyncService
     private readonly KoboSyncRepository _local;
     private readonly KoboSyncHistoryService _history;
     private readonly Services.LibraryService _library;
+    private readonly KoboCatalogService _catalog;
 
     public KoboSyncService(
         KoboDeviceDetector detector,
@@ -57,6 +65,7 @@ public sealed class KoboSyncService
         _local = local;
         _history = history;
         _library = library;
+        _catalog = new KoboCatalogService(connections);
     }
 
     /// <summary>Inventaire des liseuses branchées.</summary>
@@ -123,20 +132,34 @@ public sealed class KoboSyncService
                 }
             }
 
+            // Catalogue de la liseuse + comparaison + préparation (lecture seule).
+            var catalog = _catalog.ReadCatalog(device, schema);
+            var localBooks = _library.Books.GetAll();
+            var comparison = KoboLibraryComparisonService.Compare(localBooks, catalog.Books);
+            var transferPlan = KoboTransferPlanner.Build(localBooks, catalog.Books, comparison);
+            foreach (var warning in catalog.Warnings)
+                warnings++;
+
             var details =
                 $"Schéma : {assessment.Status} ({assessment.Family}, DbVersion {schema.DbVersion?.ToString() ?? "?"}) · " +
                 $" WAL : {(schema.WalSidecarFiles.Count > 0 ? string.Join(", ", schema.WalSidecarFiles.Select(Path.GetFileName)) : "aucun")} · " +
                 $"{import.ReadingStates} état(s) de lecture, {import.Annotations} annotation(s), {import.Words} mot(s), " +
-                $"{import.AutoLinks.Count} lien(s) automatique(s), {import.Suggestions.Count} suggestion(s).";
-            if (warnings > 0)
+                $"{import.AutoLinks.Count} lien(s) automatique(s), {import.Suggestions.Count} suggestion(s) · " +
+                $"Catalogue liseuse : {catalog.Books.Count} livre(s) ; associés {comparison.Matched.Count}, " +
+                $"locaux seuls {comparison.LocalOnly.Count}, liseuse seule {comparison.DeviceOnly.Count}, " +
+                $"à préparer {transferPlan.Items.Count}.";
+            if (import.Warnings.Count > 0)
                 details += " Avertissements : " + string.Join(" ; ", import.Warnings);
+            if (catalog.Warnings.Count > 0)
+                details += " Catalogue : " + string.Join(" ; ", catalog.Warnings);
             if (conflictMessages.Count > 0)
                 details += " Conflits : " + string.Join(" ; ", conflictMessages);
 
             _history.AddEntry(device.DisplayLabel, "diagnostic+import",
                 warnings > 0 || conflictMessages.Count > 0 ? "warning" : "success", startedAt, now, details);
 
-            return new KoboSyncResult(true, device, schema, assessment, import, conflictMessages, details);
+            return new KoboSyncResult(true, device, schema, assessment, import, conflictMessages, details,
+                catalog, comparison, transferPlan);
         }
         catch (KoboDeviceDisconnectedException ex)
         {
@@ -166,6 +189,108 @@ public sealed class KoboSyncService
         _history.AddEntry(device.DisplayLabel, "sauvegarde",
             result.Success ? "success" : "error", startedAt, DateTime.UtcNow.ToString("O"), result.Message);
         return result;
+    }
+
+    /// <summary>Liste des sauvegardes PC existantes (lecture seule du dossier).</summary>
+    public IReadOnlyList<KoboBackupEntry> GetBackups() => _backupService.ListBackups();
+
+    /// <summary>Vérifie une sauvegarde existante (manifeste, SHA-256, intégrité
+    /// sur copie temporaire) sans modifier l'original ; journalise le résultat.</summary>
+    public KoboBackupVerification VerifyBackup(string backupPath)
+    {
+        var startedAt = DateTime.UtcNow.ToString("O");
+        var (exists, manifestOk, integrityOk, message) = _backupService.VerifyBackup(backupPath);
+        var verification = new KoboBackupVerification(exists, manifestOk, manifestOk, integrityOk, false, message, backupPath);
+        _history.AddEntry("PC (sauvegardes)", "vérification-sauvegarde",
+            exists && manifestOk && integrityOk ? "success" : "warning", startedAt, DateTime.UtcNow.ToString("O"), message);
+        return verification;
+    }
+
+    /// <summary>Vérifie une sauvegarde puis teste sa restauration sur une copie
+    /// temporaire PC (jamais sur la liseuse, jamais sur l'original) ; journalise.</summary>
+    public KoboBackupVerification TestRestoreBackup(string backupPath)
+    {
+        var startedAt = DateTime.UtcNow.ToString("O");
+        var verification = _backupService.VerifyBackupWithRestoreTest(backupPath);
+        var ok = verification.Exists && verification.ManifestOk && verification.ShaOk &&
+                 verification.IntegrityOk && verification.RestoreTestOk;
+        _history.AddEntry("PC (restauration test)", "test-restauration",
+            ok ? "success" : "warning", startedAt, DateTime.UtcNow.ToString("O"), verification.Message);
+        return verification;
+    }
+
+    /// <summary>Association MANUELLE et EXPLICITE d'un ouvrage local à un livre
+    /// de la liseuse : écrit uniquement dans la bibliothèque locale (jamais sur
+    /// la liseuse). Refus conservateur si un identifiant Kobo différent est
+    /// déjà connu (règle « identifiant connu jamais relinké ») ou si le
+    /// ContentID n'existe pas sur la liseuse. Journalisé dans l'historique.</summary>
+    public KoboManualLinkResult LinkBookManually(long bookId, string contentId, KoboDeviceInfo device)
+    {
+        var startedAt = DateTime.UtcNow.ToString("O");
+        try
+        {
+            var book = _library.Books.GetAll().FirstOrDefault(b => b.Id == bookId);
+            if (book is null)
+                return FailLink(startedAt, device, bookId, "ouvrage local introuvable — association refusée.");
+            if (string.IsNullOrWhiteSpace(contentId))
+                return FailLink(startedAt, device, bookId, "identifiant Kobo vide — association refusée.");
+            if (!string.IsNullOrWhiteSpace(book.KoboContentId))
+            {
+                if (string.Equals(book.KoboContentId, contentId, StringComparison.Ordinal))
+                {
+                    var already = $"« {book.Title} » est déjà associé à {contentId}.";
+                    _history.AddEntry(device.DisplayLabel, "association-manuelle", "success",
+                        startedAt, DateTime.UtcNow.ToString("O"), already);
+                    return new KoboManualLinkResult(true, already);
+                }
+                return FailLink(startedAt, device, bookId,
+                    $"« {book.Title} » possède déjà un identifiant Kobo connu ({book.KoboContentId}) — " +
+                    "le lien existant est conservé, aucun relinkage automatique ni manuel n'écrase un lien connu.");
+            }
+
+            var schema = _inspector.Inspect(device);
+            if (!schema.IntegrityOk)
+                return FailLink(startedAt, device, bookId,
+                    $"intégrité de la base de la liseuse en échec ({schema.IntegrityMessage}) — association refusée.");
+            var catalog = _catalog.ReadCatalog(device, schema);
+            var deviceBook = catalog.Books.FirstOrDefault(b => string.Equals(b.ContentId, contentId, StringComparison.Ordinal));
+            if (deviceBook is null)
+                return FailLink(startedAt, device, bookId,
+                    $"le livre {contentId} n'existe pas sur la liseuse « {device.DisplayLabel} » — association refusée.");
+
+            var now = DateTime.UtcNow.ToString("O");
+            _local.SetBookKoboInfo(book.Id, contentId, KoboSyncStates.Synced, device.DisplayLabel, now);
+            var message = $"« {book.Title} » associé manuellement à « {deviceBook.Title} » ({contentId}) — " +
+                          "bibliothèque locale uniquement, aucune écriture sur la liseuse.";
+            _history.AddEntry(device.DisplayLabel, "association-manuelle", "success", startedAt, now, message);
+            return new KoboManualLinkResult(true, message);
+        }
+        catch (KoboDeviceDisconnectedException ex)
+        {
+            return FailLink(startedAt, device, bookId, ex.Message);
+        }
+        catch (KoboDeviceAccessException ex)
+        {
+            return FailLink(startedAt, device, bookId, ex.Message);
+        }
+        catch (Exception ex)
+        {
+            return FailLink(startedAt, device, bookId, $"association impossible : {ex.Message}");
+        }
+    }
+
+    private KoboManualLinkResult FailLink(string startedAt, KoboDeviceInfo device, long bookId, string message)
+    {
+        try
+        {
+            _history.AddEntry(device.DisplayLabel, "association-manuelle", "error",
+                startedAt, DateTime.UtcNow.ToString("O"), $"livre local #{bookId} : {message}");
+        }
+        catch
+        {
+            // Journal local indisponible : le refus reste retourné.
+        }
+        return new KoboManualLinkResult(false, message);
     }
 
     /// <summary>Écriture de métadonnées sur la liseuse — REFUSÉE en phase

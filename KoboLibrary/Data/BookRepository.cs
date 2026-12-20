@@ -30,12 +30,14 @@ public sealed class BookRepository
                                language, publisher, published_date, description, cover_path,
                                content_hash, date_added, date_modified, notes,
                                metadata_enriched, cover_enriched,
-                               kobo_content_id, kobo_sync_state, kobo_device_label, kobo_last_sync)
+                               kobo_content_id, kobo_sync_state, kobo_device_label, kobo_last_sync,
+                               is_favorite)
             VALUES ($filePath, $title, $author, $series, $volumeNumber, $isbn, $identifier,
                     $language, $publisher, $publishedDate, $description, $coverPath,
                     $contentHash, $dateAdded, $dateModified, $notes,
                     $metadataEnriched, $coverEnriched,
-                    $koboContentId, $koboSyncState, $koboDeviceLabel, $koboLastSync);
+                    $koboContentId, $koboSyncState, $koboDeviceLabel, $koboLastSync,
+                    $isFavorite);
             SELECT last_insert_rowid();
             """;
         command.Parameters.AddWithValue("$filePath", book.FilePath);
@@ -60,6 +62,7 @@ public sealed class BookRepository
         command.Parameters.AddWithValue("$koboSyncState", book.KoboSyncState);
         command.Parameters.AddWithValue("$koboDeviceLabel", book.KoboDeviceLabel);
         command.Parameters.AddWithValue("$koboLastSync", book.KoboLastSync);
+        command.Parameters.AddWithValue("$isFavorite", book.IsFavorite ? 1 : 0);
 
         book.Id = (long)command.ExecuteScalar()!;
         book.DateAdded = DateTime.Parse(now, null, System.Globalization.DateTimeStyles.RoundtripKind);
@@ -75,7 +78,8 @@ public sealed class BookRepository
             SELECT id, file_path, title, author, series, volume_number, isbn, identifier,
                    language, publisher, published_date, description, cover_path, content_hash, date_added, notes,
                    metadata_enriched, cover_enriched,
-                   kobo_content_id, kobo_sync_state, kobo_device_label, kobo_last_sync
+                   kobo_content_id, kobo_sync_state, kobo_device_label, kobo_last_sync,
+                   is_favorite
             FROM Books
             ORDER BY date_added, id;
             """;
@@ -95,7 +99,8 @@ public sealed class BookRepository
             SELECT id, file_path, title, author, series, volume_number, isbn, identifier,
                    language, publisher, published_date, description, cover_path, content_hash, date_added, notes,
                    metadata_enriched, cover_enriched,
-                   kobo_content_id, kobo_sync_state, kobo_device_label, kobo_last_sync
+                   kobo_content_id, kobo_sync_state, kobo_device_label, kobo_last_sync,
+                   is_favorite
             FROM Books
             WHERE file_path = $filePath;
             """;
@@ -142,7 +147,8 @@ public sealed class BookRepository
         KoboContentId = reader.GetString(18),
         KoboSyncState = reader.GetString(19),
         KoboDeviceLabel = reader.GetString(20),
-        KoboLastSync = reader.GetString(21)
+        KoboLastSync = reader.GetString(21),
+        IsFavorite = reader.GetInt64(22) != 0
     };
 
     /// <summary>
@@ -184,6 +190,7 @@ public sealed class BookRepository
                 notes = $notes, metadata_enriched = $metadataEnriched, cover_enriched = $coverEnriched,
                 kobo_content_id = $koboContentId, kobo_sync_state = $koboSyncState,
                 kobo_device_label = $koboDeviceLabel, kobo_last_sync = $koboLastSync,
+                is_favorite = $isFavorite,
                 date_modified = $dateModified
             WHERE id = $id;
             """;
@@ -206,6 +213,7 @@ public sealed class BookRepository
         command.Parameters.AddWithValue("$koboSyncState", book.KoboSyncState);
         command.Parameters.AddWithValue("$koboDeviceLabel", book.KoboDeviceLabel);
         command.Parameters.AddWithValue("$koboLastSync", book.KoboLastSync);
+        command.Parameters.AddWithValue("$isFavorite", book.IsFavorite ? 1 : 0);
         command.Parameters.AddWithValue("$dateModified", DateTime.UtcNow.ToString("O"));
 
         return command.ExecuteNonQuery() > 0;

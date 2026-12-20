@@ -202,4 +202,22 @@ public class BookQueryTests
 
         Assert.Equal(2, groupe.Books.Count);
     }
+
+    [Fact]
+    public void FilterChercheAussiSerieIsbnEditeurLangueEtNotes()
+    {
+        var dune = CreateBook("Dune", "Herbert", series: "Cycle de Dune");
+        dune.Isbn = "978-2-266-11156-0";
+        dune.Publisher = "Pocket";
+        dune.Language = "fr";
+        dune.Notes = "à relire absolument";
+        var autre = CreateBook("Autre", "Auteur");
+        var books = new[] { dune, autre };
+
+        Assert.Equal("Dune", Assert.Single(BookQuery.Filter(books, "cycle de")).Title);
+        Assert.Equal("Dune", Assert.Single(BookQuery.Filter(books, "9782266111560")).Title);
+        Assert.Equal("Dune", Assert.Single(BookQuery.Filter(books, "pocket")).Title);
+        Assert.Equal("Dune", Assert.Single(BookQuery.Filter(books, "relire")).Title);
+        Assert.Empty(BookQuery.Filter(books, "inexistant"));
+    }
 }

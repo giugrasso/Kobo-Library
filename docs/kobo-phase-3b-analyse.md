@@ -4,6 +4,16 @@
 `docs/kobo-validation-physique-phase-3a.md` (commit `554c1e9`) et
 `docs/kobo-writer-remplacement.md` (commit `3609398`).
 
+> **Mise à jour (mission de finalisation, 20 décembre 2026)** : l'adaptation
+> FAT32 proposée au §2.2 a depuis été **implémentée** dans
+> `KoboReplacementWriter` (identité post-remplacement informative, contrôles
+> renforcés : schéma/DbVersion explicites, nombre de livres `ContentType='6'`,
+> absence `-journal`, re-vérification de la sauvegarde/manifeste en
+> post-remplacement) et les tests de caractérisation ont été convertis en tests
+> d'acceptation/refus. Ce document reste le compte rendu de la Phase 3B ; voir
+> `docs/kobo-writer-remplacement.md` pour l'état courant. Aucun remplacement
+> réel n'a été effectué sur la liseuse ; `DeviceWritesAllowed` reste `false`.
+
 **Périmètre strictement respecté :** aucun accès à `D:` ni à la Kobo réelle
 (aucune ouverture SQLite, aucune écriture, aucun accès aux sidecars réels) ;
 aucun lancement de `KoboReplacementWriter` contre la Kobo ; aucun changement du

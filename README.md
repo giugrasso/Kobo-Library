@@ -43,7 +43,14 @@ et reste sur ta machine — elle est stockée en clair dans `library.db`, au
 même niveau de confidentialité qu'une variable d'environnement Windows.
 
 ## Fonctionnalités présentes
-- Première fenêtre avec barre latérale, recherche et tri.
+- Fenêtre principale sombre : barre latérale de navigation (« Tous les livres »,
+  « Récemment ajoutés » qui trie du plus récent au plus ancien, « Favoris » qui
+  filtre les ouvrages marqués — migration SQLite v10, « Auteurs »/« Séries »
+  qui regroupent la grille), tableau de bord (nombre de livres, auteurs,
+  séries, favoris), recherche élargie (titre, auteur, série, ISBN avec ou sans
+  tirets, éditeur, langue, notes), tri et ComboBox lisibles sur thème sombre.
+  Un ouvrage se marque comme favori via le menu contextuel de sa vignette ou
+  la case « Marquer comme favori » de sa fiche.
 - Import multiple de fichiers EPUB (copie dans `Documents\KoboLibrary`,
   doublons renommés automatiquement, jamais d'écrasement). Un EPUB dont le
   **contenu** (empreinte SHA-256) est déjà dans la bibliothèque est refusé,
@@ -119,11 +126,26 @@ même niveau de confidentialité qu'une variable d'environnement Windows.
   métadonnées, résumé et **notes personnelles** éditables avec bouton
   « Enregistrer les notes ». Les notes existent aussi dans la fiche ouvrage
   (champ « Notes », migration SQLite v5).
-- **Synchronisation Kobo (phase lecture seule)** — bouton « 📱 Synchronisation
-  Kobo… » de la sidebar. La liseuse branchée (lecteur contenant
-  `.kobo\KoboReader.sqlite`) est inspectée **en lecture seule** : version du
-  schéma (`DbVersion`), tables/colonnes réellement observées
-  (`PRAGMA table_info`), intégrité, mode journal et fichiers `-wal`/`-shm`.
+- **Gestion de la liseuse Kobo (phase lecture seule)** — bouton « 📱
+  Synchronisation Kobo… » de la sidebar. La liseuse branchée (lecteur contenant
+  `.kobo\KoboReader.sqlite`) est identifiée sans ambiguïté : volume, système de
+  fichiers, numéro de série et firmware lus dans `.kobo\version` (affichés
+  dans la page, ou « inconnu » si absents — jamais inventés). La page est
+  organisée en onglets : **Vue d'ensemble** (diagnostic, import, suggestions
+  d'association avec bouton « Associer… » après confirmation — écriture locale
+  uniquement), **Catalogue liseuse** (titres, auteurs, série/tome, progression,
+  dernière lecture, temps de lecture, nombre d'annotations, fichier sideloadé
+  ou bibliothèque Kobo), **Comparaison** (associés, locaux seuls, présents
+  uniquement sur la liseuse, liens connus devenus introuvables), **Préparation
+  transferts** (plan indicatif en lecture seule : différences de métadonnées,
+  livres absents, liens manquants — aucune écriture ni envoi exécuté),
+  **Sauvegardes PC** (liste des sauvegardes, « Vérifier » et « Tester la
+  restauration » sur copie temporaire) et **Historique**. Un avertissement
+  rappelle que l'absence de sidecars/PID/verrou Windows ne prouve pas que
+  Nickel a fermé la base. La liseuse branchée est inspectée **en lecture
+  seule** : version du schéma (`DbVersion`), tables/colonnes réellement
+  observées (`PRAGMA table_info`), intégrité, mode journal et fichiers
+  `-wal`/`-shm`/`-journal`.
   Si le schéma est reconnu, la **progression de lecture, les signets, les
   annotations et les mots du dictionnaire** sont importés dans la
   bibliothèque locale (migration SQLite v7, enrichie en v8) : une progression
@@ -139,6 +161,13 @@ même niveau de confidentialité qu'une variable d'environnement Windows.
   automatiquement. Bouton « 💾 Sauvegarde vérifiée » : copie datée de
   `KoboReader.sqlite` (snapshot cohérent géré par
   SQLite) avec `integrity_check`, dans `Documents\KoboLibrary\KoboBackups`.
+  Les sauvegardes existantes ne sont jamais écrasées ; la vérification
+  (manifeste, nom/taille, SHA-256, intégrité) et le test de restauration
+  s'effectuent sur une copie temporaire et ne modifient jamais l'original ni
+  ses éventuels sidecars. Les sauvegardes déjà présentes sur ce poste ont été
+  contrôlées le 20/12/2026 : deux vérifiées et restaurables sur copie
+  (2 329 livres, DbVersion 176), une sans manifeste conservée non vérifiée —
+  voir `docs/kobo-verification-sauvegardes.md`.
   Un badge ⟳ Kobo (état, périphérique, dernière synchro) s'affiche sur les
   vignettes synchronisées ; la fiche ouvrage expose la section « KOBO »
   (état, progression, dernière lecture, annotations). **Aucune écriture sur
@@ -172,8 +201,21 @@ même niveau de confidentialité qu'une variable d'environnement Windows.
   réelle de la base** (diagnostic du 19/12/2026 : `KoboRealDatabaseWriteTests`
   réellement joué et réussi, base de la liseuse vérifiée inchangée), bloqué
   en attente de la validation du rapport `docs/kobo-rapport-lot-a.md`.
-  La synchronisation ne couvre que la base `.kobo/KoboReader.sqlite` : ni
-  les caches de couvertures, ni l'envoi de livres vers la liseuse.
+  Le writer de remplacement contrôlé (fichier de travail indépendant puis
+  `File.Move(overwrite:true)`) est adapté à FAT32 : l'identité de fichier
+  après remplacement est **informative** (elle change au move sur FAT32),
+  tandis que taille, SHA-256, intégrité, schéma/DbVersion, colonnes, comptages
+  `content`/livres, `Bookmark`/`WordList`, mode journal, absence de
+  `-wal`/`-shm`/`-journal` et sauvegarde/manifeste re-vérifiés restent
+  bloquants. Il reste **non câblé à l'interface** et n'est exercé que par les
+  tests (identités FAT32 simulées, sauvegarde invalidée, sidecar `-journal`,
+  refus SHA/absent/tiers). `DeviceWritesAllowed` reste `false` ; aucune
+  écriture réelle n'a été effectuée sur la liseuse et la fermeture de Nickel
+  ne peut pas être prouvée depuis Windows (absence de sidecars, de PID et de
+  verrou = indices seulement). La synchronisation ne couvre que la base
+  `.kobo/KoboReader.sqlite` : ni les caches de couvertures, ni l'envoi réel de
+  livres vers la liseuse (la « Préparation transferts » est un plan indicatif
+  en lecture seule).
 - La surveillance d'un dossier ne couvre que son premier niveau (sous-dossiers
   ignorés) ; tout EPUB qui y apparaît est importé, sans filtrage par nom.
 
@@ -186,11 +228,21 @@ même niveau de confidentialité qu'une variable d'environnement Windows.
    `KoboRealDatabaseWriteTests` réellement joué et réussi ; base de la
    liseuse vérifiée inchangée (SHA-256). Détail : section 7 de
    `docs/kobo-rapport-lot-a.md`.
-2. Faire valider le rapport final du lot A (`docs/kobo-rapport-lot-a.md`,
+2. ~~Vérifier les sauvegardes existantes~~ — **FAIT le 20/12/2026** sur
+   copies temporaires, originaux intacts : deux sauvegardes vérifiées
+   (manifeste, SHA-256, intégrité, restauration testée : 2 329 livres,
+   DbVersion 176) et une sauvegarde sans manifeste conservée non vérifiée
+   (`docs/kobo-verification-sauvegardes.md`). Ne jamais supprimer ni écraser
+   ces sauvegardes.
+3. Faire valider le rapport final du lot A (`docs/kobo-rapport-lot-a.md`,
    qui prolonge `docs/kobo-rapport-ecriture.md` et
    `docs/kobo-analyse-ecritures-content.md`) par l'utilisateur, puis — et
    seulement après — activer la phase d'écriture, lot par lot : A
    (métadonnées bibliographiques), B (couvertures), C (données de lecture).
+   L'adaptation FAT32 du writer de remplacement est implémentée et testée
+   synthétiquement (identité post-remplacement informative, contrôles
+   renforcés) mais n'a pas été rejouée sur la Clara BW réelle ; `DeviceWritesAllowed`
+   reste `false` et le writer reste non câblé à l'UI.
    Chaque lot : tests sur une copie de la base réelle d'abord, puis
    sauvegarde datée et vérifiée avant toute écriture, transactions avec
    rollback, contrôles d'intégrité avant/après, journal des écritures et

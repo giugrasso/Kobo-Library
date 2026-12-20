@@ -149,12 +149,12 @@ public sealed class KoboReplacementWriter : IKoboReplacementWriter
             }
             Trace($"Validation cible : chemin absolu, fichier présent ({new FileInfo(targetPath).Length} octets), ContentID renseigné.");
 
-            // 2 — refus immédiat de tout sidecar -wal/-shm (avant toute ouverture SQLite)
+            // 2 — refus immédiat de tout sidecar -wal/-shm/-journal (avant toute ouverture SQLite)
             if (KoboWindowsFileGuard.SidecarsPresent(targetPath))
             {
-                Trace("Refus : sidecars -wal/-shm présents sur la cible.");
+                Trace("Refus : sidecars -wal/-shm/-journal présents sur la cible.");
                 return Fail(KoboReplacementFailureCodes.Sidecars, "sidecars",
-                    "la cible présente des fichiers -wal/-shm : base non fermée ou état WAL non consolidé — aucun remplacement.");
+                    "la cible présente des fichiers -wal/-shm/-journal : base non fermée ou état WAL non consolidé — aucun remplacement.");
             }
 
             // 3 — fichier de travail sur le même volume que la cible (contrôle précoce)
@@ -198,9 +198,9 @@ public sealed class KoboReplacementWriter : IKoboReplacementWriter
 
             if (KoboWindowsFileGuard.SidecarsPresent(targetPath))
             {
-                Trace("Refus : sidecars -wal/-shm apparus pendant le diagnostic.");
+                Trace("Refus : sidecars -wal/-shm/-journal apparus pendant le diagnostic.");
                 return Fail(KoboReplacementFailureCodes.Sidecars, "diagnostic",
-                    "des fichiers -wal/-shm sont apparus pendant le diagnostic — refus conservateur.");
+                    "des fichiers -wal/-shm/-journal sont apparus pendant le diagnostic — refus conservateur.");
             }
 
             var assessment = _schemaAdapter.Assess(report);
@@ -231,7 +231,7 @@ public sealed class KoboReplacementWriter : IKoboReplacementWriter
             if (!snap1.Exists || snap1.SidecarsPresent || snap1.Sha256.Length == 0 || snap1.Identity.Length == 0)
             {
                 var motif = !snap1.Exists ? "cible absente"
-                    : snap1.SidecarsPresent ? "sidecars -wal/-shm présents"
+                    : snap1.SidecarsPresent ? "sidecars -wal/-shm/-journal présents"
                     : "empreinte SHA-256 ou identité indisponible";
                 Trace($"Refus au premier snapshot : {motif}.");
                 return Fail(snap1.SidecarsPresent ? KoboReplacementFailureCodes.Sidecars : KoboReplacementFailureCodes.Snapshot,
@@ -246,7 +246,7 @@ public sealed class KoboReplacementWriter : IKoboReplacementWriter
             if (!snap2.Exists || snap2.SidecarsPresent || snap2.Sha256.Length == 0 || snap2.Identity.Length == 0)
             {
                 var motif = !snap2.Exists ? "cible absente"
-                    : snap2.SidecarsPresent ? "sidecars -wal/-shm présents"
+                    : snap2.SidecarsPresent ? "sidecars -wal/-shm/-journal présents"
                     : "empreinte SHA-256 ou identité indisponible";
                 Trace($"Refus au second snapshot : {motif}.");
                 return Fail(snap2.SidecarsPresent ? KoboReplacementFailureCodes.Sidecars : KoboReplacementFailureCodes.Snapshot,
@@ -292,7 +292,7 @@ public sealed class KoboReplacementWriter : IKoboReplacementWriter
             {
                 Trace("Refus : sidecars apparus lors de la vérification du livre.");
                 return Fail(KoboReplacementFailureCodes.Sidecars, "verification-livre",
-                    "des fichiers -wal/-shm sont apparus pendant la vérification du livre — refus conservateur.");
+                    "des fichiers -wal/-shm/-journal sont apparus pendant la vérification du livre — refus conservateur.");
             }
             if (!targetRow.Found)
             {
@@ -401,7 +401,7 @@ public sealed class KoboReplacementWriter : IKoboReplacementWriter
             {
                 Trace("Refus : sidecars inattendus à côté de la sauvegarde.");
                 return Fail(KoboReplacementFailureCodes.Backup, "verification-sauvegarde",
-                    "la sauvegarde laisse des sidecars -wal/-shm inattendus.");
+                    "la sauvegarde laisse des sidecars -wal/-shm/-journal inattendus.");
             }
             if (!backupRow.Found || !SameRowValues(targetRow.Values, backupRow.Values))
             {
@@ -443,7 +443,7 @@ public sealed class KoboReplacementWriter : IKoboReplacementWriter
             {
                 Trace("Refus : sidecars apparus sur la cible pendant la copie de travail.");
                 return Fail(KoboReplacementFailureCodes.Sidecars, "creation-copie-travail",
-                    "des fichiers -wal/-shm sont apparus sur la cible pendant la copie de travail — refus conservateur.");
+                    "des fichiers -wal/-shm/-journal sont apparus sur la cible pendant la copie de travail — refus conservateur.");
             }
             if (!File.Exists(workingPath))
             {
@@ -471,6 +471,7 @@ public sealed class KoboReplacementWriter : IKoboReplacementWriter
             string baselineBookmarks;
             string baselineWords;
             long baselineContentCount;
+            long baselineBookCount;
             List<ColumnChange> appliedChanges;
             using (var work = OpenLocalDiagnostic(workingPath))
             {
@@ -492,6 +493,7 @@ public sealed class KoboReplacementWriter : IKoboReplacementWriter
                 baselineBookmarks = DumpTable(work, "Bookmark");
                 baselineWords = DumpTable(work, "WordList");
                 baselineContentCount = CountContent(work);
+                baselineBookCount = CountBookContent(work);
                 appliedChanges = workChanges;
 
                 int changed;
@@ -560,6 +562,12 @@ public sealed class KoboReplacementWriter : IKoboReplacementWriter
                     return Fail(KoboReplacementFailureCodes.WorkCopy, "verification-copie",
                         "le nombre de lignes de content a changé sur la copie de travail.");
                 }
+                if (CountBookContent(work) != baselineBookCount)
+                {
+                    Trace("Refus : nombre de livres (ContentType='6') modifié sur la copie de travail.");
+                    return Fail(KoboReplacementFailureCodes.WorkCopy, "verification-copie",
+                        "le nombre de livres (ContentType='6') de content a changé sur la copie de travail.");
+                }
                 if (!string.Equals(DumpTable(work, "Bookmark"), baselineBookmarks, StringComparison.Ordinal))
                 {
                     Trace("Refus : table Bookmark altérée sur la copie de travail.");
@@ -607,9 +615,9 @@ public sealed class KoboReplacementWriter : IKoboReplacementWriter
             }
             if (KoboWindowsFileGuard.SidecarsPresent(workingPath))
             {
-                Trace("Refus : sidecars -wal/-shm résiduels sur la copie de travail.");
+                Trace("Refus : sidecars -wal/-shm/-journal résiduels sur la copie de travail.");
                 return Fail(KoboReplacementFailureCodes.WorkCopy, "consolidation",
-                    "des sidecars -wal/-shm subsistent sur la copie de travail après consolidation.");
+                    "des sidecars -wal/-shm/-journal subsistent sur la copie de travail après consolidation.");
             }
             if (!string.Equals(consolidJournalMode, journalMode, StringComparison.OrdinalIgnoreCase))
             {
@@ -642,9 +650,9 @@ public sealed class KoboReplacementWriter : IKoboReplacementWriter
             }
             if (KoboWindowsFileGuard.SidecarsPresent(targetPath))
             {
-                Trace("Refus : sidecars -wal/-shm présents sur la cible avant remplacement.");
+                Trace("Refus : sidecars -wal/-shm/-journal présents sur la cible avant remplacement.");
                 return Fail(KoboReplacementFailureCodes.Sidecars, "etat-cible",
-                    "des fichiers -wal/-shm sont apparus sur la cible avant remplacement — refus conservateur.");
+                    "des fichiers -wal/-shm/-journal sont apparus sur la cible avant remplacement — refus conservateur.");
             }
             if (!CheckNoWindowsHolder(targetPath, out var holderCode2, out var holderMessage2))
             {
@@ -669,7 +677,7 @@ public sealed class KoboReplacementWriter : IKoboReplacementWriter
             {
                 Trace("Refus : sidecars apparus sur la copie de travail avant remplacement.");
                 return Fail(KoboReplacementFailureCodes.WorkCopy, "etat-cible",
-                    "des sidecars -wal/-shm sont apparus sur la copie de travail avant le remplacement.");
+                    "des sidecars -wal/-shm/-journal sont apparus sur la copie de travail avant le remplacement.");
             }
             if (!KoboWindowsFileGuard.TryGetSha256(workingPath, out var currentWorkSha, out _) ||
                 !string.Equals(currentWorkSha, workSha, StringComparison.Ordinal) ||
@@ -706,9 +714,9 @@ public sealed class KoboReplacementWriter : IKoboReplacementWriter
             // 16 — vérification systématique après remplacement
             if (KoboWindowsFileGuard.SidecarsPresent(targetPath))
             {
-                Trace("ÉCHEC après remplacement : sidecars -wal/-shm présents sur la cible.");
+                Trace("ÉCHEC après remplacement : sidecars -wal/-shm/-journal présents sur la cible.");
                 return Fail(KoboReplacementFailureCodes.PostVerification, "verification-apres",
-                    "des sidecars -wal/-shm sont présents sur la cible après remplacement — sauvegarde vérifiée conservée pour restauration.");
+                    "des sidecars -wal/-shm/-journal sont présents sur la cible après remplacement — sauvegarde vérifiée conservée pour restauration.");
             }
             if (!File.Exists(targetPath))
             {
@@ -716,18 +724,33 @@ public sealed class KoboReplacementWriter : IKoboReplacementWriter
                 return Fail(KoboReplacementFailureCodes.PostVerification, "verification-apres",
                     "cible absente après remplacement — sauvegarde vérifiée conservée.");
             }
-            if (!KoboWindowsFileGuard.TryGetIdentity(targetPath, out var afterIdentity, out var afterIdError))
+            // L'identité de fichier APRÈS remplacement est purement informative :
+            // sur FAT32 (volume de la Kobo), File.Move(overwrite:true) change
+            // l'identité du fichier cible. Elle n'est plus une condition de
+            // réussite ; les contrôles de contenu (taille, SHA-256, intégrité,
+            // schéma, DbVersion, colonnes, tables, sidecars, sauvegarde)
+            // restent, eux, strictement bloquants.
+            string afterIdentity;
+            string afterIdentityNote;
+            if (!KoboWindowsFileGuard.TryGetIdentity(targetPath, out afterIdentity, out var afterIdError))
             {
-                Trace("ÉCHEC après remplacement : identité de la cible illisible.");
-                return Fail(KoboReplacementFailureCodes.PostVerification, "verification-apres",
-                    "identité de la cible illisible après remplacement : " + afterIdError);
+                afterIdentity = "";
+                afterIdentityNote =
+                    "identité post-remplacement indisponible (" + PremiereLigne(afterIdError) +
+                    ") — information non bloquante";
             }
-            if (!string.Equals(afterIdentity, workIdentity, StringComparison.OrdinalIgnoreCase))
+            else if (string.Equals(afterIdentity, workIdentity, StringComparison.OrdinalIgnoreCase))
             {
-                Trace($"ÉCHEC après remplacement : identité {afterIdentity} ≠ travail {workIdentity}.");
-                return Fail(KoboReplacementFailureCodes.PostVerification, "verification-apres",
-                    $"identité de la cible après remplacement ({afterIdentity}) différente de la copie de travail ({workIdentity}) — sauvegarde vérifiée conservée.");
+                afterIdentityNote =
+                    $"identité post-remplacement {afterIdentity} (identique à la copie de travail)";
             }
+            else
+            {
+                afterIdentityNote =
+                    $"identité post-remplacement {afterIdentity} différente de la copie de travail " +
+                    $"{workIdentity} — information non bloquante (changement d'identité FAT32 attendu)";
+            }
+            Trace("Information identité : " + afterIdentityNote + ".");
             if (!KoboWindowsFileGuard.TryGetSha256(targetPath, out var afterSha, out var afterShaError) ||
                 !string.Equals(afterSha, workSha, StringComparison.Ordinal) ||
                 new FileInfo(targetPath).Length != workSize)
@@ -739,12 +762,24 @@ public sealed class KoboReplacementWriter : IKoboReplacementWriter
             }
             if (!VerifyTargetAfterReplacement(
                     device, targetPath, book.KoboContentId, expectedRow, baselineBookmarks, baselineWords,
-                    baselineContentCount, journalMode, out var postError))
+                    baselineContentCount, baselineBookCount, journalMode, dbVersion, backupPath, out var postError))
             {
                 Trace("ÉCHEC après remplacement : " + postError);
                 return Fail(KoboReplacementFailureCodes.PostVerification, "verification-apres", postError);
             }
-            Trace("Vérification après remplacement : identité, taille, SHA-256, intégrité SQLite, colonnes, tables Bookmark/WordList et absence de sidecars — ok.");
+            // Re-contrôle final de l'empreinte après le diagnostic post-remplacement
+            // (SQLite est ouvert en ReadWrite sans écriture : le fichier ne doit
+            // pas avoir bougé).
+            if (!KoboWindowsFileGuard.TryGetSha256(targetPath, out var finalSha, out var finalShaError) ||
+                !string.Equals(finalSha, workSha, StringComparison.Ordinal) ||
+                new FileInfo(targetPath).Length != workSize)
+            {
+                Trace("ÉCHEC après remplacement : empreinte finale divergente après diagnostic.");
+                return Fail(KoboReplacementFailureCodes.PostVerification, "verification-apres",
+                    "SHA-256 ou taille de la cible modifiés pendant la vérification après remplacement : " +
+                    PremiereLigne(finalShaError) + " — sauvegarde vérifiée conservée.");
+            }
+            Trace("Vérification après remplacement : taille, SHA-256, intégrité SQLite, schéma/DbVersion, colonnes, livres, tables Bookmark/WordList, mode journal, absence de sidecars et sauvegarde préopération vérifiée — ok. Identité post-remplacement informative : " + afterIdentityNote + ".");
 
             // 17 — journalisation complète (lot + entrées par colonne)
             integrityBefore = "ok";
@@ -835,28 +870,36 @@ public sealed class KoboReplacementWriter : IKoboReplacementWriter
     private bool VerifyTargetAfterReplacement(
         KoboDeviceInfo device, string targetPath, string contentId,
         Dictionary<string, string> expectedRow, string baselineBookmarks, string baselineWords,
-        long baselineContentCount, string journalMode, out string error)
+        long baselineContentCount, long baselineBookCount, string journalMode, int expectedDbVersion,
+        string? backupPath, out string error)
     {
         error = "";
         try
         {
             using (var connection = _connections.OpenForDiagnostics(device))
             {
-                var (ok, message) = KoboConnectionManager.CheckIntegrity(connection);
-                if (!ok)
+                // Schéma attendu + DbVersion explicitement re-vérifiés.
+                var report = _inspector.Inspect(connection, device: null);
+                var assessment = _schemaAdapter.Assess(report);
+                if (assessment.Status != KoboSchemaStatus.Known)
                 {
-                    error = $"intégrité SQLite en échec après remplacement : {message}";
+                    error = $"schéma après remplacement non conforme ({assessment.Status} : {assessment.Explanation}).";
                     return false;
                 }
-                string? mode;
-                using (var modeCommand = connection.CreateCommand())
+                if (report.DbVersion != expectedDbVersion)
                 {
-                    modeCommand.CommandText = "PRAGMA journal_mode;";
-                    mode = modeCommand.ExecuteScalar()?.ToString();
+                    error = $"DbVersion après remplacement ({report.DbVersion?.ToString() ?? "absente"}) " +
+                            $"différente de celle de la cible ({expectedDbVersion}).";
+                    return false;
                 }
-                if (!string.Equals(mode, journalMode, StringComparison.OrdinalIgnoreCase))
+                if (!report.IntegrityOk)
                 {
-                    error = $"mode journal après remplacement ({mode}) différent de celui de la cible ({journalMode}).";
+                    error = $"intégrité SQLite en échec après remplacement : {report.IntegrityMessage}";
+                    return false;
+                }
+                if (!string.Equals(report.JournalMode, journalMode, StringComparison.OrdinalIgnoreCase))
+                {
+                    error = $"mode journal après remplacement ({report.JournalMode}) différent de celui de la cible ({journalMode}).";
                     return false;
                 }
                 var row = ReadRowState(connection, contentId);
@@ -868,6 +911,11 @@ public sealed class KoboReplacementWriter : IKoboReplacementWriter
                 if (CountContent(connection) != baselineContentCount)
                 {
                     error = "le nombre de lignes de content a changé après remplacement.";
+                    return false;
+                }
+                if (CountBookContent(connection) != baselineBookCount)
+                {
+                    error = "le nombre de livres (ContentType='6') de content a changé après remplacement.";
                     return false;
                 }
                 if (!string.Equals(DumpTable(connection, "Bookmark"), baselineBookmarks, StringComparison.Ordinal))
@@ -883,7 +931,38 @@ public sealed class KoboReplacementWriter : IKoboReplacementWriter
             }
             if (KoboWindowsFileGuard.SidecarsPresent(targetPath))
             {
-                error = "des sidecars -wal/-shm sont apparus après le diagnostic de remplacement.";
+                error = "des sidecars -wal/-shm/-journal sont apparus après le diagnostic de remplacement.";
+                return false;
+            }
+            // Re-vérification indépendante de la sauvegarde préopération :
+            // fichier + manifeste + empreinte/intégrité, et sauvegarde distincte
+            // de la cible. Une sauvegarde devenue invalide rend la
+            // post-vérification bloquante (elle est la voie de restauration).
+            if (string.IsNullOrWhiteSpace(backupPath) || !File.Exists(backupPath))
+            {
+                error = "sauvegarde préopération introuvable lors de la vérification après remplacement.";
+                return false;
+            }
+            if (!File.Exists(KoboBackupService.ManifestPathFor(backupPath)))
+            {
+                error = "manifeste de la sauvegarde préopération absent lors de la vérification après remplacement.";
+                return false;
+            }
+            var verify = _backup.VerifyBackup(backupPath);
+            if (!verify.Exists || !verify.ManifestOk || !verify.IntegrityOk)
+            {
+                error = "sauvegarde préopération non vérifiée après remplacement (manifeste/empreinte/intégrité) : " +
+                        verify.Message;
+                return false;
+            }
+            if (string.Equals(Path.GetFullPath(backupPath), Path.GetFullPath(targetPath), StringComparison.OrdinalIgnoreCase))
+            {
+                error = "la sauvegarde préopération pointe sur la cible elle-même.";
+                return false;
+            }
+            if (KoboWindowsFileGuard.SidecarsPresent(backupPath))
+            {
+                error = "des sidecars inattendus sont présents à côté de la sauvegarde préopération.";
                 return false;
             }
             return true;
@@ -933,6 +1012,13 @@ public sealed class KoboReplacementWriter : IKoboReplacementWriter
     {
         using var command = connection.CreateCommand();
         command.CommandText = "SELECT COUNT(*) FROM content;";
+        return Convert.ToInt64(command.ExecuteScalar() ?? 0L, CultureInfo.InvariantCulture);
+    }
+
+    private static long CountBookContent(SqliteConnection connection)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM content WHERE ContentType = '6';";
         return Convert.ToInt64(command.ExecuteScalar() ?? 0L, CultureInfo.InvariantCulture);
     }
 

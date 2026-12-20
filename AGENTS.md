@@ -51,8 +51,11 @@ non testée sur une vraie Clara BW ne doit pas être présentée comme disponibl
   `KoboSyncWindow` (synchronisation Kobo, lecture seule) et
   `Converters/CoverPathToImageConverter.cs`. Ne pas inventer de couches
   absentes.
-- Module Kobo (`Services/Kobo/`, 16 fichiers) : `KoboDeviceDetector`
-  (dossiers amovibles contenant `.kobo\KoboReader.sqlite`),
+- Module Kobo (`Services/Kobo/`, 23 fichiers) : `KoboDeviceDetector`
+  (dossiers amovibles contenant `.kobo\KoboReader.sqlite`, + lecture de
+  `.kobo\version` via `KoboDeviceIdentityParser` pur : numéro de série,
+  firmware, build, système de fichiers ; `KoboDeviceInfo` porte ces champs
+  optionnels),
   `KoboConnectionManager` (ouverture `ReadOnly` + `Pooling=False` ;
   **aucune copie de repli** principal+`-wal`+`-shm` — supprimée, aucune
   garantie de cohérence ; échec d'ouverture = `KoboDeviceAccessException`,
@@ -66,9 +69,14 @@ non testée sur une vraie Clara BW ne doit pas être présentée comme disponibl
   approuvée ; **manifeste sidecar JSON** `<backup>.manifest.json` écrit en
   dernier et atomiquement : SHA-256, taille, date UTC, DbVersion, résultat
   d'intégrité ; copie produite dans `.part-…` puis `File.Move` — crash-safe ;
-  `VerifyBackup` exige le manifeste — sans manifeste, pas vérifiée,
-  restauration refusée ; `RestoreVerifiedBackup` re-vérifie puis recopie via
-  `sqlite3_backup` ; ne supprime jamais qu'un fichier qu'il vient de créer),
+  `VerifyBackup` exige le manifeste (nom/taille/SHA-256 cohérents) et contrôle
+  l'intégrité sur une **copie temporaire** — l'original et ses éventuels
+  sidecars d'anciennes lectures `ReadOnly` ne sont jamais modifiés ; sans
+  manifeste, pas vérifiée, restauration refusée ; `RestoreVerifiedBackup`
+  re-vérifie puis recopie via `sqlite3_backup` depuis une copie temporaire ;
+  `ListBackups` inventorie le dossier ; `VerifyBackupWithRestoreTest` vérifie
+  puis restaure sur une copie temporaire PC ; ne supprime jamais qu'un fichier
+  qu'il vient de créer),
   `KoboBookMatcher` v2 (identification pure : identifiant Kobo
   connu jamais relinké, ISBN identique = 100, nom de fichier unique = 90,
   ISBN différents = suggestion « édition différente », titre+auteur =
@@ -81,7 +89,23 @@ non testée sur une vraie Clara BW ne doit pas être présentée comme disponibl
   `KoboReadingDataImporter` (lectures défensives colonnes observées
   uniquement, `Hidden`/`VolumeID` préservés, aucun DELETE),
   `KoboSyncService` (orchestration, ne lève jamais, garde de conservation du
-  lien Kobo connu, conflits dans `KoboSyncResult.Conflicts`),
+  lien Kobo connu, conflits dans `KoboSyncResult.Conflicts`, expose catalogue
+  liseuse + comparaison + plan de préparation, vérification/test de
+  restauration des sauvegardes PC, association manuelle locale
+  `LinkBookManually` qui refuse d'écraser un identifiant Kobo connu),
+  `KoboCatalogService` (lecture seule défensive du catalogue liseuse :
+  titre/auteur/ISBN/série/tome/progression/dates/annotations),
+  `KoboLibraryComparisonService` (comparaison PURE locaux ↔ liseuse :
+  associés, locaux seuls, liseuse seule, suggestions), `KoboTransferPlanner`
+  (plan de préparation en lecture seule, aucune écriture — n'efface jamais une
+  valeur liseuse avec une valeur locale vide), `KoboDeviceIdentityParser` +
+  `KoboVersionFile`,
+  `KoboReplacementWriter` (écriture des métadonnées par fichier de
+  remplacement indépendant : identité **post-remplacement informative** —
+  FAT32 la change au `File.Move` — tandis que taille/SHA-256/intégrité/
+  schéma+DbVersion/colonnes/nombre de livres et lignes `content`/`Bookmark`/
+  `WordList`/mode journal/absence `-wal`/`-shm`/`-journal`/sauvegarde
+  préopération re-vérifiée restent bloquants ; toujours non câblé à l'UI),
   **lot A (préparé, non activé)** : `KoboContentWriter` (`PushMetadata` :
   liste blanche stricte `Title`/`Attribution`/`Series`/`SeriesNumber`,
   re-vérification du `ContentID` avec `ContentType='6'` et ISBN cohérent,
@@ -196,7 +220,8 @@ désactiver le nullable pour les faire disparaître.
   appareil, DbVersion, début/fin, statut, message, intégrité avant/après)
   et `KoboWriteJournal` (une ligne par colonne modifiée : `content_id`,
   `column_name`, `old_value`, `new_value`, date, DbVersion, `sync_id`,
-  résultat des contrôles) + index `IX_KoboWriteJournal_Content`). Toute
+  résultat des contrôles) + index `IX_KoboWriteJournal_Content`, v10 colonne
+  `is_favorite` sur `Books` pour le filtre « Favoris » local). Toute
   nouvelle table ou colonne passe par une migration incrémentale — ne jamais
   `ALTER`/`CREATE` hors `Migrate`, et mettre à jour les assertions de version
   dans `BookRepositoryTests`/`SettingsRepositoryTests`. Chaque bloc de
@@ -229,9 +254,10 @@ désactiver le nullable pour les faire disparaître.
   description et notes sont exclus de l'édition groupée.
 - Les notes personnelles (colonne `notes`, migration v5) sont lues à l'ordinal
   15, les drapeaux `metadata_enriched`/`cover_enriched` (migration v6) aux
-  ordinaux 16/17 et les colonnes Kobo (migration v7) aux ordinaux 18-21 dans
-  `BookRepository.ReadBook` — ajouter une colonne = l'ajouter en fin de SELECT
-  et recaler les ordinaux, sinon `IndexOutOfRange` au premier chargement.
+  ordinaux 16/17, les colonnes Kobo (migration v7) aux ordinaux 18-21 et
+  `is_favorite` (migration v10) à l'ordinal 22 dans `BookRepository.ReadBook`
+  — ajouter une colonne = l'ajouter en fin de SELECT et recaler les ordinaux,
+  sinon `IndexOutOfRange` au premier chargement.
 - `BookRepository.Update` persiste `cover_path` : une couverture fournisseur
   téléchargée depuis la fiche (`BookDetailWindow.ApplyMatchAsync` écrit le
   chemin en mémoire) doit survivre au redémarrage. Ne jamais retirer cette
@@ -301,7 +327,29 @@ désactiver le nullable pour les faire disparaître.
   tout test qui vérifie le contenu du dossier (`Directory.GetFiles`) doit
   exclure le manifeste (`KoboBackupService.ManifestPathFor(...)`), sinon il
   échoue. Une sauvegarde sans manifeste n'est PAS vérifiée (crash possible en
-  cours de création) et `RestoreVerifiedBackup` la refuse.
+  cours de création) et `RestoreVerifiedBackup` la refuse. Les sauvegardes
+  utilisateur existantes (dossier `Documents\KoboLibrary\KoboBackups`) ont été
+  vérifiées le 20/12/2026 : deux vérifiées et restaurables sur copie (même
+  SHA, 2 329 livres, DbVersion 176), une sans manifeste conservée non
+  vérifiée, avec artefacts `-wal` 0 o / `-shm` 32 Ko conservés — voir
+  `docs/kobo-verification-sauvegardes.md`. `VerifyBackup`/restauration ne
+  modifient jamais l'original (copie temporaire).
+- Kobo — `KoboWindowsFileGuard.SidecarsPresent` couvre `-wal`, `-shm` **et
+  `-journal`** ; le writer de remplacement exige l'absence des trois. Son
+  identité post-remplacement est **informative** (FAT32 change l'identité au
+  `File.Move`) ; ne pas la rendre bloquante, mais ne jamais affaiblir les
+  contrôles de contenu (taille, SHA-256, intégrité, schéma/DbVersion, colonnes,
+  comptages `content`/livres `ContentType='6'`, `Bookmark`/`WordList`, mode
+  journal, sidecars, sauvegarde/manifeste re-vérifiés). `DeviceWritesAllowed`
+  reste `false` et le writer reste non câblé à l'UI.
+- UI — boutons de navigation : « Récemment ajoutés » trie par date d'ajout,
+  « Favoris » filtre `Book.IsFavorite` (migration v10, bascule via menu
+  contextuel ou fiche), regroupement Auteurs/Séries via le ComboBox. Les
+  ComboBox utilisent les styles sombres implicites de `App.xaml` (ne pas
+  remettre `Foreground="#202630"` sur fond sombre). La page Kobo expose des
+  onglets Vue d'ensemble / Catalogue liseuse / Comparaison / Préparation
+  transferts / Sauvegardes PC / Historique ; elle ne fait jamais de SQL sur la
+  liseuse et n'expose aucun bouton d'écriture.
 - Kobo — `KoboContentWriter.FailBatch` doit laisser une ligne d'audit même
   pour un échec survenant **avant** l'ouverture du lot (liseuse absente, base
   verrouillée, ouverture impossible) : il appelle `StartBatch` (idempotent,
@@ -420,3 +468,18 @@ SHA-256 inchangée, ReadStatus 0/1/2 observés (lot C toujours interdit).
 Voir « Prochaines étapes » du `README.md` : ne reste que la validation du
 rapport `docs/kobo-rapport-lot-a.md` par l'utilisateur, puis la phase
 d'écriture sur la liseuse (ne pas traiter la validation comme déjà faite).
+Étape 6 quater (finalisation produit, 20/12/2026) : adaptation FAT32 du writer
+de remplacement (identité post-remplacement informative, contrôles renforcés,
+tests d'acceptation FAT32), `KoboBackupService` durci (liste, vérification et
+test de restauration sur copie temporaire sans modifier les originaux),
+identification enrichie de la liseuse (`.kobo\version`, système de fichiers),
+catalogue liseuse + comparaison + préparation des transferts + association
+manuelle locale, refonte de `KoboSyncWindow` en onglets, favoris (migration
+v10), navigation « Récemment ajoutés »/« Favoris », recherche élargie
+(`BookQuery.Filter`), contrastes ComboBox et gestion d'erreurs d'import.
+**Suite complète : 295 tests réussis / 295** (0 échec, 0 ignoré, ~32 s),
+incluant `KoboReplacementWriterTests` (24), `KoboBackupTests` (11),
+`KoboDeviceIdentityTests` (5), `KoboCatalogTests` (5). Vérification réelle des
+sauvegardes utilisateur consignée dans `docs/kobo-verification-sauvegardes.md`
+(aucune modification des originaux). `DeviceWritesAllowed` reste `false`,
+aucun remplacement/transfert réel effectué, aucun push.

@@ -5,11 +5,50 @@ namespace KoboLibrary.Services.Kobo;
 /// <c>.kobo\KoboReader.sqlite</c>. immuable, sans état — la connexion SQLite
 /// n'est jamais portée par cette classe (voir <see cref="KoboConnectionManager"/>).
 /// </summary>
-public sealed record KoboDeviceInfo(string DrivePath, string VolumeLabel, string DatabasePath)
+public sealed record KoboDeviceInfo(
+    string DrivePath,
+    string VolumeLabel,
+    string DatabasePath,
+    string SerialNumber = "",
+    string FirmwareVersion = "",
+    string FirmwareBuild = "",
+    string FileSystem = "")
 {
     /// <summary>Libellé affiché dans l'interface (ex. « KOBOeReader (D:) »).</summary>
     public string DisplayLabel =>
         string.IsNullOrEmpty(VolumeLabel) ? $"Kobo ({DrivePath})" : $"{VolumeLabel} ({DrivePath})";
+
+    /// <summary>Version du firmware avec build si connus (ex. « 4.9.77 (build 4.46.23852) »).</summary>
+    public string FirmwareLabel
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(FirmwareVersion))
+                return "";
+            return string.IsNullOrWhiteSpace(FirmwareBuild)
+                ? FirmwareVersion
+                : $"{FirmwareVersion} (build {FirmwareBuild})";
+        }
+    }
+
+    /// <summary>Résumé d'identification matérielle en plusieurs lignes pour
+    /// l'interface : volume, système de fichiers, série, firmware, base. Les
+    /// informations absentes sont indiquées « inconnu(e) » — jamais inventées.</summary>
+    public string IdentitySummary
+    {
+        get
+        {
+            var lines = new List<string>
+            {
+                $"Volume : {DisplayLabel}" +
+                (string.IsNullOrWhiteSpace(FileSystem) ? "" : $" · {FileSystem}"),
+                $"Numéro de série : {(string.IsNullOrWhiteSpace(SerialNumber) ? "inconnu" : SerialNumber)}",
+                $"Firmware : {(string.IsNullOrWhiteSpace(FirmwareLabel) ? "inconnu" : FirmwareLabel)}",
+                $"Base : {DatabasePath}",
+            };
+            return string.Join("\n", lines);
+        }
+    }
 }
 
 /// <summary>Périphérique disparu pendant une opération (débranché, éjecté,

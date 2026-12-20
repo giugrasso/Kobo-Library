@@ -7,8 +7,8 @@ namespace KoboLibrary.Services.Kobo;
 
 /// <summary>Snapshot d'un fichier cible pour le diagnostic de « base fermée » :
 /// taille, SHA-256, identité de fichier (volume + index), date de modification
-/// UTC et présence de sidecars -wal/-shm. Obtenu sans ouvrir SQLite (donc sans
-/// effet de bord).</summary>
+/// UTC et présence de sidecars -wal/-shm/-journal. Obtenu sans ouvrir SQLite
+/// (donc sans effet de bord).</summary>
 internal sealed record KoboReplacementSnapshot(
     bool Exists,
     long Size,
@@ -25,7 +25,7 @@ internal sealed record KoboReplacementSnapshot(
 internal static class KoboWindowsFileGuard
 {
     public static bool SidecarsPresent(string path) =>
-        File.Exists(path + "-wal") || File.Exists(path + "-shm");
+        File.Exists(path + "-wal") || File.Exists(path + "-shm") || File.Exists(path + "-journal");
 
     public static bool TryGetIdentity(string path, out string identity, out string error)
     {

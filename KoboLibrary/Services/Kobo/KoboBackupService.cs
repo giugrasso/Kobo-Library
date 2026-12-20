@@ -31,6 +31,30 @@ public sealed record KoboBackupManifest(
     int DbVersion,
     string IntegrityResult);
 
+/// <summary>Entrée du catalogue des sauvegardes présentes dans le dossier PC
+/// (aucune vérification lourde : simple inventaire de fichiers + lecture du
+/// manifeste s'il existe).</summary>
+public sealed record KoboBackupEntry(
+    string Path,
+    string FileName,
+    long SizeBytes,
+    DateTime LastWriteUtc,
+    bool ManifestPresent,
+    int DbVersion,
+    string IntegrityResult);
+
+/// <summary>Résultat détaillé de la vérification complète d'une sauvegarde,
+/// avec test de restauration optionnel sur une copie temporaire (jamais sur
+/// l'original, jamais sur la liseuse).</summary>
+public sealed record KoboBackupVerification(
+    bool Exists,
+    bool ManifestOk,
+    bool ShaOk,
+    bool IntegrityOk,
+    bool RestoreTestOk,
+    string Message,
+    string? BackupPath = null);
+
 /// <summary>
 /// Sauvegarde datée et VÉRIFIÉE de KoboReader.sqlite — TOUJOURS stockée sur
 /// le PC (<c>Documents\KoboLibrary\KoboBackups</c> par défaut), jamais sur la
@@ -197,10 +221,62 @@ public sealed class KoboBackupService
         }
     }
 
-    /// <summary>Vérifie une sauvegarde existante : présence, empreinte
-    /// SHA-256 comparée au manifeste, contrôle d'intégrité. Une sauvegarde
-    /// SANS manifeste n'est pas considérée comme vérifiée (crash possible en
-    /// cours de création).</summary>
+    /// <summary>Inventaire des sauvegardes présentes dans <see cref="BackupFolder"/>
+    /// (fichiers <c>KoboReader-*.sqlite</c>, hors temporaires <c>.part-*</c>),
+    /// les plus récentes d'abord. Ne modifie rien et ne vérifie pas
+    /// l'intégrité (utiliser <see cref="VerifyBackup"/> ou
+    /// <see cref="VerifyBackupWithRestoreTest"/>).</summary>
+    public IReadOnlyList<KoboBackupEntry> ListBackups()
+    {
+        var entries = new List<KoboBackupEntry>();
+        if (!Directory.Exists(BackupFolder))
+            return entries;
+
+        IEnumerable<string> files;
+        try
+        {
+            files = Directory.EnumerateFiles(BackupFolder, "KoboReader-*.sqlite", SearchOption.TopDirectoryOnly);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return entries;
+        }
+
+        foreach (var path in files)
+        {
+            try
+            {
+                if (Path.GetFileName(path).Contains(".part-", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                var info = new FileInfo(path);
+                var manifest = ReadManifest(path);
+                entries.Add(new KoboBackupEntry(
+                    path,
+                    info.Name,
+                    info.Length,
+                    info.LastWriteTimeUtc,
+                    manifest is not null,
+                    manifest?.DbVersion ?? 0,
+                    manifest?.IntegrityResult ?? ""));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Fichier disparu entre l'énumération et la lecture : ignorer.
+            }
+        }
+
+        return entries
+            .OrderByDescending(e => e.FileName, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    /// <summary>Vérifie une sauvegarde existante SANS MODIFIER L'ORIGINAL :
+    /// présence, manifeste, cohérence du nom et de la taille, empreinte
+    /// SHA-256 comparée au manifeste, contrôle d'intégrité SQLite effectué sur
+    /// une copie temporaire (les éventuels sidecars de la sauvegarde sont
+    /// copiés tels quels et traités par SQLite lui-même, jamais assemblés à la
+    /// main). Une sauvegarde SANS manifeste n'est pas considérée comme
+    /// vérifiée (crash possible en cours de création).</summary>
     public (bool Exists, bool ManifestOk, bool IntegrityOk, string Message) VerifyBackup(string backupPath)
     {
         if (!File.Exists(backupPath))
@@ -210,37 +286,123 @@ public sealed class KoboBackupService
         if (manifest is null)
             return (true, false, false,
                 "Aucun manifeste : cette sauvegarde n'est pas considérée comme vérifiée " +
-                "(création interrompue, ou fichier copé de l'extérieur).");
+                "(création interrompue, ou fichier copié de l'extérieur).");
 
-        var actualSha = ComputeSha256(backupPath);
-        if (!actualSha.Equals(manifest.Sha256, StringComparison.OrdinalIgnoreCase))
+        if (string.IsNullOrWhiteSpace(manifest.Sha256))
+            return (true, false, false, "Manifeste incomplet : empreinte SHA-256 absente.");
+
+        var fileName = Path.GetFileName(backupPath);
+        if (!string.IsNullOrWhiteSpace(manifest.FileName) &&
+            !string.Equals(manifest.FileName, fileName, StringComparison.OrdinalIgnoreCase))
+        {
             return (true, false, false,
-                $"Empreinte SHA-256 divergente du manifeste (attendu {manifest.Sha256[..16]}…, obtenu {actualSha[..16]}…) — sauvegarde altérée.");
+                $"Manifeste incohérent : il désigne « {manifest.FileName} » alors que le fichier est « {fileName} ».");
+        }
 
+        var actualSize = new FileInfo(backupPath).Length;
+        if (manifest.SizeBytes > 0 && manifest.SizeBytes != actualSize)
+        {
+            return (true, false, false,
+                $"Taille divergente du manifeste (attendu {manifest.SizeBytes} octets, obtenu {actualSize}) — sauvegarde altérée.");
+        }
+
+        string actualSha;
         try
         {
-            // ReadWrite sans écriture : refermé proprement, ce diagnostic ne
-            // laisse aucun sidecar -wal/-shm à côté de la sauvegarde.
-            using var connection = OpenLocalForDiagnostics(backupPath);
-            connection.Open();
-            var (ok, message) = KoboConnectionManager.CheckIntegrity(connection);
-            return ok
-                ? (true, true, true, $"Sauvegarde vérifiée : empreinte et intégrité ok (DbVersion {manifest.DbVersion.ToString() ?? "?"}).")
-                : (true, true, false, $"Contrôle d'intégrité en échec : {message}");
+            actualSha = ComputeSha256(backupPath);
         }
-        catch (SqliteException ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return (true, true, false, $"Ouverture de la sauvegarde impossible : {ex.Message}");
+            return (true, false, false, $"Lecture de la sauvegarde impossible : {ex.Message}");
+        }
+
+        if (!actualSha.Equals(manifest.Sha256, StringComparison.OrdinalIgnoreCase))
+            return (true, false, false,
+                $"Empreinte SHA-256 divergente du manifeste (attendu {Court(manifest.Sha256)}, obtenu {Court(actualSha)}) — sauvegarde altérée.");
+
+        var (integrityOk, integrityMessage) = CheckIntegrityOnTemporaryCopy(backupPath);
+        return integrityOk
+            ? (true, true, true,
+                $"Sauvegarde vérifiée : empreinte et intégrité ok (DbVersion {manifest.DbVersion}).")
+            : (true, true, false, $"Contrôle d'intégrité en échec : {integrityMessage}");
+    }
+
+    /// <summary>Vérification complète d'une sauvegarde + test de restauration
+    /// sur une copie temporaire (dossier système temporaire PC), sans jamais
+    /// modifier la sauvegarde d'origine ni sa liseuse. Ne lève jamais.</summary>
+    public KoboBackupVerification VerifyBackupWithRestoreTest(string backupPath)
+    {
+        var (exists, manifestOk, integrityOk, message) = VerifyBackup(backupPath);
+        if (!exists || !manifestOk || !integrityOk)
+        {
+            return new KoboBackupVerification(exists, manifestOk, manifestOk && integrityOk, integrityOk,
+                false, message, backupPath);
+        }
+
+        var manifest = ReadManifest(backupPath);
+        var tempDirectory = Path.Combine(Path.GetTempPath(),
+            "kobolibrary-restoretest-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(tempDirectory);
+            var destination = Path.Combine(tempDirectory, "KoboReader.sqlite");
+            var restore = RestoreVerifiedBackup(backupPath, destination);
+            if (!restore.Success)
+            {
+                return new KoboBackupVerification(true, true, true, true, false,
+                    $"Sauvegarde vérifiée mais test de restauration en échec : {restore.Message}", backupPath);
+            }
+
+            int? restoredDbVersion;
+            long contentCount;
+            using (var connection = OpenLocalForDiagnostics(destination))
+            {
+                connection.Open();
+                var (ok, integrityMessage) = KoboConnectionManager.CheckIntegrity(connection);
+                if (!ok)
+                {
+                    return new KoboBackupVerification(true, true, true, true, false,
+                        $"Copie restaurée non intègre : {integrityMessage}", backupPath);
+                }
+                using (var count = connection.CreateCommand())
+                {
+                    count.CommandText = "SELECT COUNT(*) FROM content;";
+                    contentCount = Convert.ToInt64(count.ExecuteScalar() ?? 0L);
+                }
+                restoredDbVersion = ReadDbVersion(connection);
+            }
+
+            if (manifest is not null && manifest.DbVersion > 0 && restoredDbVersion != manifest.DbVersion)
+            {
+                return new KoboBackupVerification(true, true, true, true, false,
+                    $"DbVersion restaurée ({restoredDbVersion?.ToString() ?? "absente"}) différente du manifeste ({manifest.DbVersion}).",
+                    backupPath);
+            }
+
+            return new KoboBackupVerification(true, true, true, true, true,
+                $"{message} Test de restauration sur copie réussi (intégrité ok, {contentCount} ligne(s) content, " +
+                $"DbVersion {restoredDbVersion?.ToString() ?? "?"}) — sauvegarde d'origine inchangée.",
+                backupPath);
+        }
+        catch (Exception ex)
+        {
+            return new KoboBackupVerification(true, true, true, true, false,
+                $"Test de restauration impossible : {ex.Message}", backupPath);
+        }
+        finally
+        {
+            TryDeleteDirectory(tempDirectory);
         }
     }
 
     /// <summary>Restaure une sauvegarde vérifiée VERS UNE COPIE (chemin de
     /// destination distinct — jamais directement sur la liseuse sans
     /// validation explicite) : la sauvegarde est d'abord re-vérifiée (empreinte
-    /// + intégrité), puis recopiée via sqlite3_backup, et la destination est
-    /// contrôlée après restauration. La destination existante est écrasée :
-    /// n'utiliser que sur une copie jetable ou après confirmation utilisateur.
-    /// Ne lève jamais : retourne un résultat détaillé.</summary>
+    /// + intégrité), puis recopiée via sqlite3_backup depuis une copie
+    /// temporaire (l'original reste intact, sidecars compris), et la
+    /// destination est contrôlée après restauration. La destination existante
+    /// est écrasée : n'utiliser que sur une copie jetable ou après confirmation
+    /// utilisateur. Ne lève jamais : retourne un résultat détaillé.</summary>
     public KoboBackupResult RestoreVerifiedBackup(string backupPath, string destinationPath)
     {
         var (exists, manifestOk, integrityOk, message) = VerifyBackup(backupPath);
@@ -248,13 +410,16 @@ public sealed class KoboBackupService
             return new KoboBackupResult(false, null, false,
                 $"Restauration refusée — sauvegarde non vérifiée : {message}");
 
-        var directory = Path.GetDirectoryName(destinationPath);
-        if (!string.IsNullOrEmpty(directory))
-            Directory.CreateDirectory(directory);
-
+        string? tempDir = null;
         try
         {
-            using (var source = OpenLocalForDiagnostics(backupPath))
+            var directory = Path.GetDirectoryName(destinationPath);
+            if (!string.IsNullOrEmpty(directory))
+                Directory.CreateDirectory(directory);
+
+            // Source : copie temporaire de la sauvegarde (jamais l'original).
+            var tempSource = CreateTemporarySnapshot(backupPath, out tempDir);
+            using (var source = OpenLocalForDiagnostics(tempSource))
             {
                 source.Open();
                 using var destination = new SqliteConnection($"Data Source={destinationPath};Pooling=False");
@@ -282,6 +447,15 @@ public sealed class KoboBackupService
         {
             return new KoboBackupResult(false, null, false, $"Restauration impossible (SQLite) : {ex.Message}");
         }
+        catch (UnauthorizedAccessException ex)
+        {
+            return new KoboBackupResult(false, null, false, $"Restauration impossible (accès refusé) : {ex.Message}");
+        }
+        finally
+        {
+            if (tempDir is not null)
+                TryDeleteDirectory(tempDir);
+        }
     }
 
     /// <summary>Manifeste d'une sauvegarde (null si absent ou illisible — une
@@ -305,6 +479,71 @@ public sealed class KoboBackupService
             return null;
         }
     }
+
+    /// <summary>Contrôle d'intégrité SQLite sur une copie temporaire de la
+    /// sauvegarde : l'original (et ses éventuels sidecars) n'est jamais ouvert
+    /// ni modifié. Les sidecars existants sont recopiés tels quels dans le
+    /// dossier temporaire où SQLite les traite lui-même — jamais d'assemblage
+    /// manuel.</summary>
+    private static (bool Ok, string Message) CheckIntegrityOnTemporaryCopy(string backupPath)
+    {
+        string? tempDir = null;
+        try
+        {
+            var tempMain = CreateTemporarySnapshot(backupPath, out tempDir);
+            using var connection = OpenLocalForDiagnostics(tempMain);
+            connection.Open();
+            return KoboConnectionManager.CheckIntegrity(connection);
+        }
+        catch (SqliteException ex)
+        {
+            return (false, $"ouverture de la sauvegarde impossible : {ex.Message}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return (false, $"lecture de la sauvegarde impossible : {ex.Message}");
+        }
+        finally
+        {
+            if (tempDir is not null)
+                TryDeleteDirectory(tempDir);
+        }
+    }
+
+    /// <summary>Copie une sauvegarde (fichier principal + sidecars présents
+    /// recopiés tels quels) dans un dossier temporaire PC. Retourne le chemin
+    /// du fichier principal temporaire ; <paramref name="tempDir"/> doit être
+    /// supprimé par l'appelant.</summary>
+    private static string CreateTemporarySnapshot(string backupPath, out string tempDir)
+    {
+        tempDir = Path.Combine(Path.GetTempPath(),
+            "kobolibrary-snapshot-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        var tempMain = Path.Combine(tempDir, Path.GetFileName(backupPath));
+        File.Copy(backupPath, tempMain, overwrite: false);
+        foreach (var suffix in new[] { "-wal", "-shm", "-journal" })
+        {
+            var sidecar = backupPath + suffix;
+            if (File.Exists(sidecar))
+                File.Copy(sidecar, tempMain + suffix, overwrite: false);
+        }
+        return tempMain;
+    }
+
+    private static void TryDeleteDirectory(string directory)
+    {
+        try
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Dossier temporaire résiduel : sera nettoyé par l'OS.
+        }
+    }
+
+    private static string Court(string value) => value.Length > 16 ? value[..16] : value;
 
     /// <summary>Manifeste écrit atomiquement : sidecar temporaire puis
     /// déplacement — en cas de crash, soit le manifeste complet existe, soit
@@ -378,8 +617,8 @@ public sealed class KoboBackupService
     {
         foreach (var path in new[]
                  {
-                     tempPath, tempPath + "-wal", tempPath + "-shm",
-                     finalPath, finalPath + "-wal", finalPath + "-shm",
+                     tempPath, tempPath + "-wal", tempPath + "-shm", tempPath + "-journal",
+                     finalPath, finalPath + "-wal", finalPath + "-shm", finalPath + "-journal",
                      ManifestPathFor(finalPath),
                  })
             DeleteIfOwn(path);

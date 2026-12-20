@@ -113,6 +113,11 @@
                              Height="80" AcceptsReturn="True" TextWrapping="Wrap"
                              VerticalScrollBarVisibility="Auto"
                              ToolTip="Notes personnelles sur cet ouvrage (enregistrées dans la bibliothèque)"/>
+
+                    <CheckBox x:Name="FavoriteCheckBox" Content="★  Marquer comme favori"
+                              Foreground="{StaticResource TextBrush}" FontSize="13"
+                              Margin="0,4,0,4"
+                              ToolTip="Affiche l'ouvrage dans le filtre « Favoris » de la bibliothèque locale"/>
                 </StackPanel>
             </ScrollViewer>
         </Grid>

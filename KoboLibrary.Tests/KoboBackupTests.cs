@@ -212,4 +212,77 @@ public class KoboBackupTests : IDisposable
         Assert.Contains("KoboBackups", service.BackupFolder);
         Assert.DoesNotContain(".kobo", service.BackupFolder);
     }
+
+    [Fact]
+    public void ListeDesSauvegardesRetourneLesFichiersSansTemporaires()
+    {
+        var (service, device) = CreateServiceWithDevice();
+        var first = service.CreateVerifiedBackup(device);
+        var second = service.CreateVerifiedBackup(device);
+        Assert.True(first.Success && second.Success);
+        File.WriteAllText(Path.Combine(service.BackupFolder, "KoboReader-20000101-000000.sqlite.part-test"), "residu");
+
+        var entries = service.ListBackups();
+
+        Assert.Equal(2, entries.Count);
+        Assert.All(entries, e => Assert.True(e.ManifestPresent));
+        Assert.All(entries, e => Assert.Equal(176, e.DbVersion));
+        Assert.All(entries, e => Assert.Equal("ok", e.IntegrityResult));
+        Assert.DoesNotContain(entries, e => e.FileName.Contains(".part-"));
+        Assert.Equal(entries.Select(e => e.FileName).OrderByDescending(n => n, StringComparer.OrdinalIgnoreCase),
+            entries.Select(e => e.FileName));
+    }
+
+    [Fact]
+    public void VerificationEtTestRestaurationNeModifientPasLesOriginauxAvecSidecarsOrphelins()
+    {
+        var (service, device) = CreateServiceWithDevice();
+        var backup = service.CreateVerifiedBackup(device);
+        Assert.True(backup.Success, backup.Message);
+
+        // Artefacts d'anciennes lectures ReadOnly : -wal 0 o + -shm 32 Ko à
+        // côté de la sauvegarde. La vérification ne doit ni les supprimer ni
+        // modifier la sauvegarde ou son manifeste.
+        File.WriteAllBytes(backup.BackupPath! + "-wal", []);
+        File.WriteAllBytes(backup.BackupPath! + "-shm", new byte[32768]);
+        var shaBackup = LibraryService.ComputeSha256(backup.BackupPath!);
+        var manifestPath = KoboBackupService.ManifestPathFor(backup.BackupPath!);
+        var manifestContent = File.ReadAllText(manifestPath);
+
+        var (exists, manifestOk, integrityOk, verifyMessage) = service.VerifyBackup(backup.BackupPath!);
+        Assert.True(exists && manifestOk && integrityOk, verifyMessage);
+
+        var test = service.VerifyBackupWithRestoreTest(backup.BackupPath!);
+        Assert.True(test.Exists && test.ManifestOk && test.ShaOk && test.IntegrityOk && test.RestoreTestOk, test.Message);
+        Assert.Contains("sauvegarde d'origine inchangée", test.Message, StringComparison.OrdinalIgnoreCase);
+
+        // L'original et ses artefacts sont strictement intacts.
+        Assert.Equal(shaBackup, LibraryService.ComputeSha256(backup.BackupPath!));
+        Assert.Equal(manifestContent, File.ReadAllText(manifestPath));
+        Assert.True(File.Exists(backup.BackupPath! + "-wal"));
+        Assert.Equal(0, new FileInfo(backup.BackupPath! + "-wal").Length);
+        Assert.True(File.Exists(backup.BackupPath! + "-shm"));
+        Assert.Equal(32768, new FileInfo(backup.BackupPath! + "-shm").Length);
+    }
+
+    [Fact]
+    public void TestRestaurationRefuseUneSauvegardeAlteree()
+    {
+        var (service, device) = CreateServiceWithDevice();
+        var backup = service.CreateVerifiedBackup(device);
+        Assert.True(backup.Success, backup.Message);
+
+        var bytes = File.ReadAllBytes(backup.BackupPath!);
+        bytes[100] ^= 0xFF;
+        File.WriteAllBytes(backup.BackupPath!, bytes);
+
+        var test = service.VerifyBackupWithRestoreTest(backup.BackupPath!);
+
+        Assert.True(test.Exists);
+        Assert.False(test.ManifestOk);
+        Assert.False(test.ShaOk);
+        Assert.False(test.IntegrityOk);
+        Assert.False(test.RestoreTestOk);
+        Assert.Contains("SHA-256", test.Message);
+    }
 }
