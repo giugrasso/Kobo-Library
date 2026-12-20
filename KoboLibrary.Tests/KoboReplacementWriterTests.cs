@@ -1,4 +1,5 @@
-﻿using KoboLibrary.Data;
+﻿using System.Text;
+using KoboLibrary.Data;
 using KoboLibrary.Models;
 using KoboLibrary.Services;
 using KoboLibrary.Services.Kobo;
@@ -599,5 +600,230 @@ public class KoboReplacementWriterTests : IDisposable
         Assert.True(KoboValidationSupport.SnapshotsEgaux(avant, apres));
         AssertAucunFichierDans(backup.BackupFolder);
         Assert.Equal(2, journal.GetRecentBatches().Count);
+    }
+
+    // ---- Compatibilité FAT32 — tests de CARACTÉRISATION du writer actuel --------
+    // Phase 3B : le writer n'est PAS modifié (validation de la stratégie requise).
+    // Ces tests documentent le comportement actuel : l'identité post-remplacement
+    // égale à celle du fichier de travail est encore exigée, donc un changement
+    // d'identité de type FAT32 (constaté sur la vraie Kobo) est REFUSÉ en
+    // PostVerification même si contenu/SHA/intégrité/colonnes/tables sont corrects.
+    // L'adaptation future (identité non bloquante, autres contrôles obligatoires)
+    // est décrite dans docs/kobo-phase-3b-analyse.md.
+
+    private static void RemplacerParNouveauFichier(string chemin, byte[] contenu)
+    {
+        var temporaire = chemin + ".fat32-sim-" + Guid.NewGuid().ToString("N");
+        File.WriteAllBytes(temporaire, contenu);
+        File.Move(temporaire, chemin, overwrite: true);
+    }
+
+    [Fact]
+    public void FAT32_Caracterisation_IdentiteConservee_Reussit()
+    {
+        var dossier = Dossier("fat32-identite-conservee");
+        var db = KoboValidationSupport.CreerBase(Path.Combine(dossier, "cible"));
+        var device = DevicePour(db);
+        var identiteInitiale = KoboValidationSupport.Identite(db);
+        var (writer, backup, journal) = CreerWriter(dossier);
+        string? identiteTravail = null;
+        string? shaTravail = null;
+        writer.StageHook = ctx =>
+        {
+            if (ctx.Stage != "work-ready") return;
+            identiteTravail = KoboValidationSupport.Identite(ctx.WorkingPath!);
+            shaTravail = KoboValidationSupport.Sha256(ctx.WorkingPath!);
+        };
+
+        var resultat = writer.ReplaceMetadata(new KoboReplacementRequest(Livre(), device));
+
+        Assert.True(resultat.Success, resultat.Message);
+        Assert.Equal(identiteTravail, KoboValidationSupport.Identite(db));
+        Assert.NotEqual(identiteInitiale, KoboValidationSupport.Identite(db));
+        Assert.Equal(shaTravail, KoboValidationSupport.Sha256(db));
+        Assert.Equal("La psy [TEST]", KoboValidationSupport.LireTitreRw(db));
+        Assert.Equal("ok", KoboValidationSupport.IntegriteRw(db));
+        Assert.False(File.Exists(db + "-wal"));
+        Assert.False(File.Exists(db + "-shm"));
+        Assert.NotNull(resultat.BackupPath);
+        Assert.True(File.Exists(resultat.BackupPath!));
+        Assert.Equal(KoboWriteBatchStatuses.Success, Assert.Single(journal.GetRecentBatches()).Status);
+    }
+
+    [Fact]
+    public void FAT32_Caracterisation_IdentiteModifieeMemeContenu_RefusPostVerification()
+    {
+        var dossier = Dossier("fat32-identite-modifiee");
+        var db = KoboValidationSupport.CreerBase(Path.Combine(dossier, "cible"));
+        var device = DevicePour(db);
+        var identiteInitiale = KoboValidationSupport.Identite(db);
+        var (writer, backup, journal) = CreerWriter(dossier);
+        string? identiteTravail = null;
+        string? shaTravail = null;
+        long tailleTravail = 0;
+        string? identiteApresFAT32 = null;
+        writer.StageHook = ctx =>
+        {
+            if (ctx.Stage == "work-ready")
+            {
+                identiteTravail = KoboValidationSupport.Identite(ctx.WorkingPath!);
+                shaTravail = KoboValidationSupport.Sha256(ctx.WorkingPath!);
+                tailleTravail = KoboValidationSupport.Taille(ctx.WorkingPath!);
+                return;
+            }
+            if (ctx.Stage != "after-move") return;
+            var contenu = File.ReadAllBytes(ctx.TargetPath);
+            RemplacerParNouveauFichier(ctx.TargetPath, contenu); // même contenu, même SHA, nouvelle identité (type FAT32)
+            identiteApresFAT32 = KoboValidationSupport.Identite(ctx.TargetPath);
+        };
+
+        var resultat = writer.ReplaceMetadata(new KoboReplacementRequest(Livre(), device));
+
+        Assert.False(resultat.Success);
+        Assert.Equal(KoboReplacementFailureCodes.PostVerification, resultat.FailureCode);
+        Assert.Contains("identité", resultat.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.NotNull(identiteTravail);
+        Assert.NotNull(identiteApresFAT32);
+        Assert.NotEqual(identiteTravail, identiteApresFAT32);
+        Assert.NotEqual(identiteInitiale, identiteApresFAT32);
+        // Tous les autres contrôles étaient corrects : contenu/SHA/taille/intégrité.
+        Assert.Equal(shaTravail, KoboValidationSupport.Sha256(db));
+        Assert.Equal(tailleTravail, KoboValidationSupport.Taille(db));
+        Assert.Equal("La psy [TEST]", KoboValidationSupport.LireTitreRw(db));
+        Assert.Equal("ok", KoboValidationSupport.IntegriteRw(db));
+        Assert.False(File.Exists(db + "-wal"));
+        Assert.False(File.Exists(db + "-shm"));
+        Assert.NotNull(resultat.BackupPath);
+        Assert.True(File.Exists(resultat.BackupPath!));
+        var verify = backup.VerifyBackup(resultat.BackupPath!);
+        Assert.True(verify.Exists && verify.ManifestOk && verify.IntegrityOk, verify.Message);
+        var batch = Assert.Single(journal.GetRecentBatches());
+        Assert.Equal(KoboWriteBatchStatuses.Failed, batch.Status);
+        Assert.Empty(journal.GetEntries("x"));
+    }
+
+    [Fact]
+    public void FAT32_Caracterisation_IdentiteDifferenteSourceEtAncienneDestination_RefusPostVerification()
+    {
+        var dossier = Dossier("fat32-identite-diff-source-dest");
+        var db = KoboValidationSupport.CreerBase(Path.Combine(dossier, "cible"));
+        var device = DevicePour(db);
+        var identiteAncienneDestination = KoboValidationSupport.Identite(db);
+        var (writer, backup, journal) = CreerWriter(dossier);
+        string? identiteSourceTravail = null;
+        string? identiteNouvelle = null;
+        writer.StageHook = ctx =>
+        {
+            if (ctx.Stage == "work-ready")
+            {
+                identiteSourceTravail = KoboValidationSupport.Identite(ctx.WorkingPath!);
+                return;
+            }
+            if (ctx.Stage != "after-move") return;
+            var contenu = File.ReadAllBytes(ctx.TargetPath);
+            RemplacerParNouveauFichier(ctx.TargetPath, contenu);
+            identiteNouvelle = KoboValidationSupport.Identite(ctx.TargetPath);
+        };
+
+        var resultat = writer.ReplaceMetadata(new KoboReplacementRequest(Livre(), device));
+
+        Assert.False(resultat.Success);
+        Assert.Equal(KoboReplacementFailureCodes.PostVerification, resultat.FailureCode);
+        Assert.Contains("identité", resultat.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.NotNull(identiteSourceTravail);
+        Assert.NotNull(identiteNouvelle);
+        Assert.NotEqual(identiteSourceTravail, identiteNouvelle);
+        Assert.NotEqual(identiteAncienneDestination, identiteNouvelle);
+        Assert.Equal("La psy [TEST]", KoboValidationSupport.LireTitreRw(db));
+        Assert.Equal("ok", KoboValidationSupport.IntegriteRw(db));
+        Assert.False(File.Exists(db + "-wal"));
+        Assert.False(File.Exists(db + "-shm"));
+        Assert.NotNull(resultat.BackupPath);
+        Assert.True(backup.VerifyBackup(resultat.BackupPath!).IntegrityOk);
+        Assert.Equal(KoboWriteBatchStatuses.Failed, Assert.Single(journal.GetRecentBatches()).Status);
+    }
+
+    [Fact]
+    public void FAT32_Caracterisation_ShaIncorrect_Refuse()
+    {
+        var dossier = Dossier("fat32-sha-incorrect");
+        var db = KoboValidationSupport.CreerBase(Path.Combine(dossier, "cible"));
+        var device = DevicePour(db);
+        var (writer, backup, journal) = CreerWriter(dossier);
+        writer.StageHook = ctx =>
+        {
+            if (ctx.Stage != "after-move") return;
+            // Modification en place : l'identité reste celle du fichier de travail,
+            // seul le SHA-256 (et le contenu) change.
+            var bytes = File.ReadAllBytes(ctx.TargetPath);
+            bytes[0] ^= 0xFF;
+            File.WriteAllBytes(ctx.TargetPath, bytes);
+        };
+
+        var resultat = writer.ReplaceMetadata(new KoboReplacementRequest(Livre(), device));
+
+        Assert.False(resultat.Success);
+        Assert.Equal(KoboReplacementFailureCodes.PostVerification, resultat.FailureCode);
+        Assert.Contains("SHA-256", resultat.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.NotNull(resultat.BackupPath);
+        Assert.True(File.Exists(resultat.BackupPath!));
+        Assert.True(backup.VerifyBackup(resultat.BackupPath!).IntegrityOk);
+        Assert.Equal(KoboWriteBatchStatuses.Failed, Assert.Single(journal.GetRecentBatches()).Status);
+        Assert.Empty(journal.GetEntries("x"));
+    }
+
+    [Fact]
+    public void FAT32_Caracterisation_FichierAbsent_Refuse()
+    {
+        var dossier = Dossier("fat32-fichier-absent");
+        var db = KoboValidationSupport.CreerBase(Path.Combine(dossier, "cible"));
+        var device = DevicePour(db);
+        var (writer, backup, journal) = CreerWriter(dossier);
+        writer.StageHook = ctx =>
+        {
+            if (ctx.Stage != "after-move") return;
+            File.Delete(ctx.TargetPath);
+        };
+
+        var resultat = writer.ReplaceMetadata(new KoboReplacementRequest(Livre(), device));
+
+        Assert.False(resultat.Success);
+        Assert.Equal(KoboReplacementFailureCodes.PostVerification, resultat.FailureCode);
+        Assert.Contains("absente", resultat.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.False(File.Exists(db));
+        Assert.NotNull(resultat.BackupPath);
+        Assert.True(File.Exists(resultat.BackupPath!));
+        var verify = backup.VerifyBackup(resultat.BackupPath!);
+        Assert.True(verify.Exists && verify.ManifestOk && verify.IntegrityOk, verify.Message);
+        Assert.Equal(KoboWriteBatchStatuses.Failed, Assert.Single(journal.GetRecentBatches()).Status);
+    }
+
+    [Fact]
+    public void FAT32_Caracterisation_FichierRemplaceParUnTiers_Refuse()
+    {
+        var dossier = Dossier("fat32-tiers");
+        var db = KoboValidationSupport.CreerBase(Path.Combine(dossier, "cible"));
+        var device = DevicePour(db);
+        var identiteInitiale = KoboValidationSupport.Identite(db);
+        var (writer, backup, journal) = CreerWriter(dossier);
+        string? identiteTiers = null;
+        writer.StageHook = ctx =>
+        {
+            if (ctx.Stage != "after-move") return;
+            RemplacerParNouveauFichier(ctx.TargetPath, Encoding.UTF8.GetBytes("CONTENU-TIERS"));
+            identiteTiers = KoboValidationSupport.Identite(ctx.TargetPath);
+        };
+
+        var resultat = writer.ReplaceMetadata(new KoboReplacementRequest(Livre(), device));
+
+        Assert.False(resultat.Success);
+        Assert.Equal(KoboReplacementFailureCodes.PostVerification, resultat.FailureCode);
+        Assert.NotNull(identiteTiers);
+        Assert.NotEqual(identiteInitiale, identiteTiers);
+        Assert.Equal("CONTENU-TIERS", File.ReadAllText(db));
+        Assert.NotNull(resultat.BackupPath);
+        Assert.True(File.Exists(resultat.BackupPath!));
+        Assert.True(backup.VerifyBackup(resultat.BackupPath!).IntegrityOk);
+        Assert.Equal(KoboWriteBatchStatuses.Failed, Assert.Single(journal.GetRecentBatches()).Status);
     }
 }
