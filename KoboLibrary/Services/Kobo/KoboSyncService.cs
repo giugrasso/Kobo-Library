@@ -156,10 +156,12 @@ public sealed class KoboSyncService
                 $" WAL : {(schema.WalSidecarFiles.Count > 0 ? string.Join(", ", schema.WalSidecarFiles.Select(Path.GetFileName)) : "aucun")} · " +
                 $"{import.ReadingStates} état(s) de lecture, {import.Annotations} annotation(s), {import.Words} mot(s), " +
                 $"{import.AutoLinks.Count} lien(s) automatique(s), {suggestionCount} suggestion(s) · " +
-                $"Catalogue liseuse : {catalog.PresentCount} livre(s) physiquement présent(s), " +
-                $"{catalog.ReferenceWithoutLocalFileCount} référence(s) sans fichier local " +
+                $"Catalogue liseuse : {catalog.PhysicalCount} fichier(s) physique(s) réel(s) (source du comptage), " +
+                $"{catalog.MatchedCount} entrée(s) de base reliée(s) à un fichier (reconnues Nickel), " +
+                $"{catalog.UnindexedCount} fichier(s) non indexé(s) (intégration Nickel non encore constatée), " +
+                $"{catalog.OrphanedCount} entrée(s) orpheline(s) sans fichier physique, " +
+                $"{catalog.RemoteCount} référence(s) distante(s)/sans chemin " +
                 $"({catalog.RemoteOrNotDownloadedCount} non téléchargée(s) établie(s)), " +
-                $"{catalog.MissingFileCount} fichier(s) introuvable(s), {catalog.UnknownBookCount} indéterminé(s), " +
                 $"{catalog.Technical.Count} contenu(s) technique(s)/interne(s) exclu(s) · " +
                 $"associés {comparison.Matched.Count}, liens non physiques {comparison.MatchedNonPhysicalList.Count}, " +
                 $"locaux seuls {comparison.LocalOnly.Count}, liseuse seule {comparison.DeviceOnly.Count}, " +
@@ -217,7 +219,9 @@ public sealed class KoboSyncService
         IReadOnlyList<Book> localBooks,
         KoboCatalogReadResult? catalog,
         KoboDeviceInfo device)
-        => KoboPlacement.Build(localBooks, catalog?.Books ?? [], device);
+        => catalog is null
+            ? KoboPlacement.Build(localBooks, [], device)
+            : KoboPlacement.Build(localBooks, catalog, device);
 
     /// <summary>Exécute l'ENVOI des nouveaux fichiers uniquement (copie sur le
     /// volume, aucune écriture dans KoboReader.sqlite ; Nickel importera au
@@ -231,12 +235,23 @@ public sealed class KoboSyncService
     {
         var startedAt = DateTime.UtcNow.ToString("O");
         var result = _fileSync.Synchronize(plan, device, progress);
-        var details = $"Envoi de fichiers : {result.CopiedCount} copié(s), {result.FailedCount} échec(s) sur " +
-                      $"{plan.ExecutableCount} planifié(s). Nouveaux {plan.NewCount}, " +
-                      $"déjà présents {plan.AlreadyPresentBinaryCount}, contenus identiques {plan.AlreadyPresentStructuralCount}, " +
+        var details = $"Envoi de fichiers : {result.CopiedCount} copié(s) et vérifié(s) (taille + SHA-256), " +
+                      $"{result.FailedCount} échec(s) sur {plan.ExecutableCount} planifié(s). " +
+                      $"Nouveaux {plan.NewCount}, déjà présents {plan.AlreadyPresentBinaryCount}, " +
+                      $"contenus identiques {plan.AlreadyPresentStructuralCount}, " +
                       $"correspondances probables {plan.ProbableMatchCount}, ambigus {plan.AmbiguousCount}, " +
                       $"conflits {plan.ConflictCount}, impossibles {plan.ImpossibleCount}. " +
-                      "Aucune écriture dans KoboReader.sqlite ; import Nickel au prochain scan USB.";
+                      "Copié sur la liseuse ≠ intégré par Nickel : intégration Nickel non encore constatée " +
+                      "(à vérifier par un nouveau diagnostic après déconnexion/reconnexion). " +
+                      "Aucune écriture dans KoboReader.sqlite.";
+        foreach (var item in result.Items)
+        {
+            if (item.Success && item.Kind == KoboPlacementKind.NewToSend)
+                details += $" Copié : « {item.Book.Title} » → {item.DestinationPath} " +
+                           $"(SHA-256 {item.Sha256}, {item.SizeBytes} octets ; intégration Nickel non encore constatée).";
+            else if (!item.Success)
+                details += $" Échec : « {item.Book.Title} » — {item.Message}.";
+        }
         _history.AddEntry(device.DisplayLabel, "envoi-fichiers",
             result.FailedCount == 0 ? "success" : "error", startedAt, DateTime.UtcNow.ToString("O"), details);
         return result;

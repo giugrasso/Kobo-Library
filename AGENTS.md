@@ -61,7 +61,7 @@ non testée sur une vraie Clara BW ne doit pas être présentée comme disponibl
   `KoboSyncWindow` (synchronisation Kobo, lecture seule) et
   `Converters/CoverPathToImageConverter.cs`. Ne pas inventer de couches
   absentes.
-- Module Kobo (`Services/Kobo/`, 24 fichiers) : `KoboDeviceDetector`
+- Module Kobo (`Services/Kobo/`, 27 fichiers) : `KoboDeviceDetector`
   (dossiers amovibles contenant `.kobo\KoboReader.sqlite`, + lecture de
   `.kobo\version` via `KoboDeviceIdentityParser` pur : numéro de série,
   firmware, build, système de fichiers ; `KoboDeviceInfo` porte ces champs
@@ -106,7 +106,26 @@ non testée sur une vraie Clara BW ne doit pas être présentée comme disponibl
   `KoboCatalogService` (lecture seule défensive du catalogue liseuse :
   titre/auteur/ISBN/série/tome/progression/dates/annotations + classification
   explicite des entrées `ContentType=6` et lecture des contenus non-livres
-  `ContentType=9/899`/autres comme liste technique séparée),
+  `ContentType=9/899`/autres comme liste technique séparée ; **énumération
+  réelle du système de fichiers hors `.kobo`** → `PhysicalBooks` (source
+  unique de `PhysicalCount`/`PresentCount`), `KoboDatabaseBooks`/`Books`,
+  `MatchedBooks`, `OrphanedEntries`, `UnindexedFiles`, `RemoteBooks`),
+  `KoboCatalogDiagnostic` (rapport texte lecture seule comparant fichiers
+  physiques, base Kobo et reconnaissance Nickel, doublons/orphelines/distantes ; onglet Diagnostic + export `.txt`),
+  `KoboPlacement` (rapprochement uniquement sur les **fichiers physiques
+  réels** : binaire → structurel complet → textuel → structurel secondaire →
+  identifiant Kobo connu relié à un physique / ISBN+auteur / titre+auteur ;
+  candidat unique = `ProbableMatch` jamais assimilé à une présence ni copié,
+  plusieurs meilleurs candidats = `Ambiguous`, aucun = `NewToSend` ; les
+  entrées SQL orphelines/distantes ne sont jamais des candidats et ne bloquent
+  aucun envoi ; deux ISBN différents = jamais une correspondance),
+  `KoboFileSyncService` (copie des seuls `NewToSend`, temp `.part-…`,
+  vérification taille + SHA-256 du temporaire puis relecture indépendante du
+  fichier final après `File.Move(overwrite:false)`, jamais d'écrasement ni de
+  suppression de livre existant ; `KoboFileSyncItemResult.OutcomeLabel`
+  distingue « Copié sur la liseuse — intégration Nickel non encore constatée »,
+  « Déjà présent » et « Échec de copie » ; `NickelIntegrationObserved`
+  toujours `false`),
   `KoboCatalogClassifier` (règles PURES + sondage fichier :
   `PresentOnDevice` seulement si `file:///mnt/onboard/...` résolu sous la
   racine du volume, fichier existant, lisible, non vide, extension
@@ -148,7 +167,12 @@ non testée sur une vraie Clara BW ne doit pas être présentée comme disponibl
   d'audit même pour un échec avant ouverture du lot) et
   `KoboWriteJournalRepository` (tables `KoboWriteBatches`/`KoboWriteJournal`,
   migration v9 ; `StartBatch` idempotent `INSERT OR IGNORE` sur `sync_id` ;
-  commande neuve à chaque appel). L'UI ne fait jamais de SQL sur la base de
+  commande neuve à chaque appel). `KoboSyncWindow` (onglets Vue d'ensemble /
+  Catalogue liseuse / Diagnostic / Comparaison / Préparation transferts /
+  Sauvegardes PC / Historique ; synthèse permanente livres locaux / physiques
+  Kobo / indexés Nickel / non indexés / nouveaux / déjà présents / probables /
+  conflits ; la copie physique de nouveaux EPUB est disponible mais aucune
+  écriture SQL n'est câblée). L'UI ne fait jamais de SQL sur la base de
   la liseuse. **Phase lecture seule : `DeviceWritesAllowed` est toujours
   `false`, `KoboContentWriter` n'est appelé que par les tests (jamais par
   l'UI) et `KoboMetadataSynchronizer.Push`/`KoboCoverSynchronizer.Push`
@@ -414,6 +438,33 @@ désactiver le nullable pour les faire disparaître.
   `GetRecentBatches()` est vide pour ces échecs et les tests qui attendent un
   lot « échec » échouent. `StartBatch` ne doit JAMAIS réinitialiser un lot
   déjà ouvert (d'où `INSERT OR IGNORE`).
+- Kobo — le nombre de livres physiquement présents vient **exclusivement de
+  l'énumération du système de fichiers** (`KoboCatalogService.ReadPhysicalBooks`,
+  `.epub`/`.kepub.epub`/`.kepub`, exclusion stricte de `.kobo`,
+  `System Volume Information`, `$RECYCLE.BIN`). Ne jamais recompter depuis les
+  lignes `content` : sur la Clara BW réelle du 21/12/2026, 6 fichiers réels
+  sous `D:\KoboLibrary\...` n'étaient pas indexés alors que `content` contenait
+  27 entrées `ContentType=6` (17 orphelines `file://` obsolètes + 10
+  références distantes UUID) et 2 302 contenus techniques. Un même fichier
+  physique pointé par plusieurs lignes SQL n'est compté qu'une fois
+  (doublon signalé dans le rapport de diagnostic).
+- Kobo — `KoboPlacement` ne construit ses candidats que sur les fichiers
+  physiques réels (avec métadonnées de l'entrée `MatchedBooks` correspondante).
+  Ne JAMAIS réintroduire les entrées `OrphanedEntries`/`RemoteBooks` (ou
+  `catalog.Books` non physiques) comme candidats métadonnées : c'était la
+  cause de l'écart 6/11 (11 livres locaux classés `Ambiguous` à cause d'anciens
+  `kobo_content_id`/métadonnées d'entrées SQL sans fichier). Un candidat
+  unique crédible = `ProbableMatch` (non copié, jamais assimilé à une présence
+  physique), plusieurs meilleurs candidats = `Ambiguous`, aucun = `NewToSend`.
+  Voir `docs/kobo-rapport-diagnostic-6-11.md`.
+- Kobo — « copié sur la liseuse » ≠ « intégré Nickel » : `KoboFileSyncService`
+  vérifie taille + SHA-256 du temporaire puis du fichier final après
+  `File.Move`, et renvoie « Copié sur la liseuse — intégration Nickel non
+  encore constatée » (`NickelIntegrationObserved=false`). L'intégration n'est
+  constatée qu'après relecture indépendante montrant une entrée
+  `ContentType=6` correspondant au fichier physique (`MatchedBooks`) ; tant
+  qu'elle manque, le fichier est dans `UnindexedFiles`. Ne jamais annoncer
+  « intégré Nickel » juste après une copie.
 - Tests — `dotnet test --no-build` exécute le DLL applicatif **copié dans la
   sortie des tests** lors de la dernière build complète : rebâtir
   uniquement `KoboLibrary.csproj` ne suffit pas, les tests tournent alors sur
@@ -589,6 +640,23 @@ idempotence même avant scan Nickel. UI récapitulatif : Nouveaux / Déjà prés
 Impossibles. Tests `EpubFingerprintTests` (8) + `KoboSyncFeatureTests`
 étendus. Documentation : `docs/kobo-synchronisation.md`. **Suite complète :
 333 tests réussis / 333**.
+Mission corrective 6/11 (21/12/2026) : catalogue physique basé sur le système
+de fichiers (`PhysicalBooks`, `KoboDatabaseBooks`, `MatchedBooks`,
+`OrphanedEntries`, `UnindexedFiles`, `RemoteBooks`), rapport
+`KoboCatalogDiagnostic` (onglet Diagnostic + export `.txt`), rapprochement
+`KoboPlacement` limité aux fichiers physiques (métadonnées fortes uniques =
+`ProbableMatch`, plusieurs candidats = `Ambiguous`, orphelines/distantes
+jamais bloquantes), copie vérifiée taille + SHA-256 avant/après `File.Move`
+et état « intégration Nickel non encore constatée », journal local enrichi,
+interface simplifiée. Rapport : `docs/kobo-rapport-diagnostic-6-11.md` ;
+validation réelle lecture seule : 6 fichiers physiques, 0 indexé, 6 non
+indexés, 17 orphelines, 10 distantes, plan sur 17 livres locaux = 6 déjà
+présents binaires + 11 nouveaux exécutables, 0 ambigu/conflit, SHA-256 de
+`D:\.kobo\KoboReader.sqlite` inchangé `cf05e21e…813adb`, aucun sidecar créé,
+bibliothèque locale non modifiée. Nouveaux tests `KoboPhysicalCatalogTests`
+(5). **Suite complète : 338 tests réussis / 338**, build Release 0
+erreur/avertissement, publication `win-x64` reconstruite. `DeviceWritesAllowed`
+reste `false`, aucune écriture SQL sur la Kobo, aucun push.
 Étape 8 (synchronisation physique + état de lecture, 20/12/2026) : état de
 lecture affiché dans la bibliothèque (barre + libellé « Non lu — 0 % » /
 « En cours — N % » / « Terminé — 100 % », filtres Non lus/En cours/Terminés,

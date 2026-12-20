@@ -1,6 +1,26 @@
+using System.IO;
+using System.Security.Cryptography;
+using KoboLibrary.Services.Epub;
 using Microsoft.Data.Sqlite;
 
 namespace KoboLibrary.Services.Kobo;
+
+/// <summary>Fichier EPUB/KEPUB réellement présent sur le volume de la liseuse
+/// (énuméré depuis le système de fichiers, hors dossier système <c>.kobo</c>).
+/// C'est la seule source du nombre de livres physiquement présents.</summary>
+public sealed record KoboPhysicalBook(
+    string FullPath,
+    string RelativePath,
+    string FileName,
+    string Extension,
+    long SizeBytes,
+    string BinarySha256,
+    EpubFingerprint? Fingerprint,
+    bool Readable);
+
+/// <summary>Correspondance entre une entrée de la base Kobo (file://) et un
+/// fichier physique réellement présent.</summary>
+public sealed record KoboMatchedCatalogBook(KoboCatalogBook DatabaseBook, KoboPhysicalBook PhysicalBook);
 
 /// <summary>Entrée de catalogue Kobo (table content, ContentType = '6') telle
 /// que lue en lecture seule. La présence physique n'est jamais déduite du seul
@@ -67,15 +87,43 @@ public sealed record KoboCatalogReadResult(
 {
     public IReadOnlyList<KoboCatalogTechnicalEntry> Technical => TechnicalEntries ?? [];
 
-    /// <summary>Seuls les livres dont le fichier local est confirmé.</summary>
-    public int PresentCount => Books.Count(b => b.Status == KoboCatalogItemStatus.PresentOnDevice);
+    /// <summary>Livres référencés dans la base Kobo (table content,
+    /// ContentType=6) — source documentaire, jamais source du comptage
+    /// physique.</summary>
+    public IReadOnlyList<KoboCatalogBook> KoboDatabaseBooks => Books;
 
-    /// <summary>Entrées sans fichier local (référence + non téléchargé établi).</summary>
-    public int ReferenceWithoutLocalFileCount => Books.Count(b =>
-        b.Status is KoboCatalogItemStatus.ReferenceWithoutLocalFile or KoboCatalogItemStatus.RemoteOrNotDownloaded);
+    /// <summary>Fichiers réellement présents sur le volume (hors .kobo) —
+    /// source unique du comptage physique.</summary>
+    public IReadOnlyList<KoboPhysicalBook> PhysicalBooks { get; init; } = [];
+
+    /// <summary>Entrées de la base reliées à un fichier physique existant.</summary>
+    public IReadOnlyList<KoboMatchedCatalogBook> MatchedBooks { get; init; } = [];
+
+    /// <summary>Entrées de la base avec chemin fichier mais sans fichier
+    /// physique correspondant (références obsolètes/orphelines).</summary>
+    public IReadOnlyList<KoboCatalogBook> OrphanedEntries { get; init; } = [];
+
+    /// <summary>Fichiers physiques NON référencés dans la base Kobo (pas
+    /// encore intégrés par Nickel).</summary>
+    public IReadOnlyList<KoboPhysicalBook> UnindexedFiles { get; init; } = [];
+
+    /// <summary>Références sans chemin fichier (UUID distantes/non téléchargées).</summary>
+    public IReadOnlyList<KoboCatalogBook> RemoteBooks { get; init; } = [];
+
+    /// <summary>Nombre de livres physiquement présents = fichiers sur le volume.</summary>
+    public int PresentCount => PhysicalBooks.Count;
+
+    public int PhysicalCount => PhysicalBooks.Count;
+    public int MatchedCount => MatchedBooks.Count;
+    public int OrphanedCount => OrphanedEntries.Count;
+    public int UnindexedCount => UnindexedFiles.Count;
+    public int RemoteCount => RemoteBooks.Count;
+
+    /// <summary>Entrées sans fichier local (références distantes).</summary>
+    public int ReferenceWithoutLocalFileCount => RemoteBooks.Count;
 
     public int RemoteOrNotDownloadedCount =>
-        Books.Count(b => b.Status == KoboCatalogItemStatus.RemoteOrNotDownloaded);
+        RemoteBooks.Count(b => b.Status == KoboCatalogItemStatus.RemoteOrNotDownloaded);
 
     public int MissingFileCount => Books.Count(b => b.Status == KoboCatalogItemStatus.FileMissing);
 
@@ -107,8 +155,13 @@ public sealed class KoboCatalogService
         var technical = new List<KoboCatalogTechnicalEntry>();
         if (!schema.HasTable("content"))
         {
-            warnings.Add("table content absente : aucun livre lisible sur la liseuse");
-            return new KoboCatalogReadResult(books, warnings, technical);
+            warnings.Add("table content absente : aucun livre lisible dans la base de la liseuse");
+            var physicalOnly = ReadPhysicalBooks(device, warnings);
+            return new KoboCatalogReadResult(books, warnings, technical)
+            {
+                PhysicalBooks = physicalOnly,
+                UnindexedFiles = physicalOnly,
+            };
         }
 
         using (var connection = _connections.OpenReadOnly(device))
@@ -206,8 +259,135 @@ public sealed class KoboCatalogService
         }
 
         _connections.EnsureDevicePresent(device);
-        return new KoboCatalogReadResult(books, warnings, technical);
+
+        // Catalogue physique : énumération réelle du système de fichiers (hors
+        // .kobo), croisée avec les entrées ContentType=6 de la base.
+        var physical = ReadPhysicalBooks(device, warnings);
+        var matched = new List<KoboMatchedCatalogBook>();
+        var orphaned = new List<KoboCatalogBook>();
+        var remote = new List<KoboCatalogBook>();
+        var physicalByPath = new Dictionary<string, KoboPhysicalBook>(StringComparer.OrdinalIgnoreCase);
+        foreach (var p in physical)
+            physicalByPath.TryAdd(Path.GetFullPath(p.FullPath), p);
+
+        var matchedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var dbBook in books)
+        {
+            if (!dbBook.ContentId.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+            {
+                remote.Add(dbBook);
+                continue;
+            }
+            if (!string.IsNullOrWhiteSpace(dbBook.LocalFullPath) &&
+                physicalByPath.TryGetValue(Path.GetFullPath(dbBook.LocalFullPath), out var phys))
+            {
+                matched.Add(new KoboMatchedCatalogBook(dbBook, phys));
+                matchedPaths.Add(Path.GetFullPath(phys.FullPath));
+            }
+            else
+            {
+                orphaned.Add(dbBook);
+            }
+        }
+        var unindexed = physical
+            .Where(p => !matchedPaths.Contains(Path.GetFullPath(p.FullPath)))
+            .ToList();
+
+        return new KoboCatalogReadResult(books, warnings, technical)
+        {
+            PhysicalBooks = physical,
+            MatchedBooks = matched,
+            OrphanedEntries = orphaned,
+            UnindexedFiles = unindexed,
+            RemoteBooks = remote,
+        };
     }
+
+    /// <summary>Énumère les fichiers EPUB/KEPUB réellement présents sur le
+    /// volume Kobo, hors dossier système <c>.kobo</c> (et dossiers système
+    /// cachés). Lecture seule : aucune modification.</summary>
+    public static List<KoboPhysicalBook> ReadPhysicalBooks(KoboDeviceInfo device, List<string>? warnings = null)
+    {
+        var result = new List<KoboPhysicalBook>();
+        var root = KoboPlacement.DeviceRoot(device);
+        if (string.IsNullOrEmpty(root) || !Directory.Exists(root))
+        {
+            warnings?.Add("volume Kobo introuvable : impossible d'énumérer les fichiers physiques");
+            return result;
+        }
+
+        var pending = new Stack<string>();
+        pending.Push(root);
+        var fingerprints = new EpubFingerprintService();
+        while (pending.Count > 0)
+        {
+            var directory = pending.Pop();
+            IEnumerable<string> subdirs;
+            IEnumerable<string> files;
+            try
+            {
+                // Matérialiser dans le try : l'exception peut survenir pendant
+                // l'itération paresseuse de Directory.Enumerate*.
+                subdirs = Directory.EnumerateDirectories(directory).ToList();
+                files = Directory.EnumerateFiles(directory).ToList();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                warnings?.Add($"dossier illisible ignoré : {directory} ({ex.Message})");
+                continue;
+            }
+
+            foreach (var sub in subdirs)
+            {
+                var name = Path.GetFileName(sub);
+                if (name.Equals(".kobo", StringComparison.OrdinalIgnoreCase) ||
+                    name.Equals("System Volume Information", StringComparison.OrdinalIgnoreCase) ||
+                    name.Equals("$RECYCLE.BIN", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                pending.Push(sub);
+            }
+
+            foreach (var file in files)
+            {
+                if (!IsBookFile(file))
+                    continue;
+                try
+                {
+                    var info = new FileInfo(file);
+                    string sha;
+                    using (var stream = new FileStream(file, FileMode.Open, FileAccess.Read,
+                               FileShare.ReadWrite | FileShare.Delete))
+                    {
+                        sha = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
+                    }
+                    EpubFingerprint? fp;
+                    try { fp = fingerprints.Compute(file); }
+                    catch (EpubFormatException) { fp = null; }
+                    var relative = Path.GetRelativePath(root, file);
+                    result.Add(new KoboPhysicalBook(
+                        file,
+                        relative,
+                        Path.GetFileName(file),
+                        Path.GetExtension(file),
+                        info.Length,
+                        sha,
+                        fp,
+                        true));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    warnings?.Add($"fichier illisible ignoré : {file} ({ex.Message})");
+                }
+            }
+        }
+
+        result.Sort((a, b) => string.Compare(a.FullPath, b.FullPath, StringComparison.OrdinalIgnoreCase));
+        return result;
+    }
+
+    private static bool IsBookFile(string path) =>
+        path.EndsWith(".epub", StringComparison.OrdinalIgnoreCase) ||
+        path.EndsWith(".kepub", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Lecture tolérante d'une colonne booléenne SQLite (BIT stocké
     /// en texte « true »/« false » ou en entier 0/1 selon les bases). Null si

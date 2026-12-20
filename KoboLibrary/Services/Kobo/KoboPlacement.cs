@@ -10,23 +10,23 @@ namespace KoboLibrary.Services.Kobo;
 /// présents restent à leur emplacement actuel — aucune réorganisation.</summary>
 public enum KoboPlacementKind
 {
-    /// <summary>Aucun candidat de contenu/métadonnée : nouveau livre à envoyer.</summary>
+    /// <summary>Aucun candidat crédible : nouveau livre à envoyer.</summary>
     NewToSend,
 
-    /// <summary>SHA-256 binaire identique à un fichier déjà présent : même
+    /// <summary>SHA-256 binaire identique à un fichier physique présent : même
     /// fichier avec certitude.</summary>
     AlreadyPresentBinary,
 
     /// <summary>Empreinte structurelle complète identique (contenu EPUB
-    /// identique malgré un conteneur ZIP différent) : très forte confiance.</summary>
+    /// identique malgré un conteneur ZIP différent).</summary>
     AlreadyPresentStructural,
 
-    /// <summary>Empreinte structurelle secondaire ou textuelle identique :
-    /// correspondance forte ou probable, à examiner — pas une certitude.</summary>
+    /// <summary>Correspondance forte mais non certaine (empreinte secondaire,
+    /// textuelle, ISBN+auteur ou titre+auteur compatible) — jamais assimilée
+    /// automatiquement à une présence physique.</summary>
     ProbableMatch,
 
-    /// <summary>Plusieurs candidats de même niveau, ou candidat uniquement
-    /// métadonnées/lien sans empreinte de contenu concordante.</summary>
+    /// <summary>Plusieurs candidats crédibles de même niveau.</summary>
     Ambiguous,
 
     /// <summary>Collision de chemin/cible ou destination déjà occupée par un
@@ -63,24 +63,31 @@ public sealed record KoboPlacementPlan(IReadOnlyList<KoboPlacementEntry> Entries
 
 /// <summary>
 /// Chemin physique des NOUVEAUX livres sur la liseuse et rapprochement par
-/// empreintes EPUB. Structure cible (noms de dossiers en anglais, métadonnées
-/// dans leur langue d'origine) : <c>KoboLibrary/Author/[Series/]Book/Book.epub</c>.
+/// empreintes EPUB. Structure cible : <c>KoboLibrary/Author/[Series/]Book/Book.epub</c>.
 ///
-/// <para>Ordre de rapprochement (le contenu prime toujours sur les
-/// métadonnées) : 1) SHA-256 binaire identique → « Déjà présent » ;
-/// 2) empreinte structurelle complète identique → « Déjà présent — contenu
-/// identique » ; 3) empreinte structurelle secondaire identique → « Correspondance
-/// probable » ; 4) empreinte textuelle identique → « Correspondance probable »
-/// (non certaine) ; 5) métadonnées/lien Kobo → candidat « Ambigu » uniquement.
-/// Plusieurs candidats de même niveau = « Ambigu ». Aucun candidat = « Nouveau ».
-/// Les livres déjà présents ne sont JAMAIS déplacés ni supprimés.</para>
+/// <para>Le rapprochement porte UNIQUEMENT sur les fichiers physiques réels du
+/// volume (jamais sur les références distantes UUID ni sur les entrées SQL
+/// orphelines sans fichier). Priorités : 1) SHA-256 binaire ; 2) empreinte
+/// structurelle complète ; 3) empreinte textuelle ; 4) ISBN identique + auteur
+/// compatible ; 5) titre normalisé/proche + auteur compatible ; 6) plusieurs
+/// candidats crédibles = ambigu ; 7) aucun = nouveau. Les correspondances
+/// 3/4/5 sont « Correspondance probable » et ne sont jamais assimilées à une
+/// présence physique ni copiées.</para>
 /// </summary>
 public static class KoboPlacement
 {
     public const string LibraryFolder = "KoboLibrary";
     public const string UnknownAuthor = "Auteur inconnu";
 
-    /// <summary>Racine du volume Kobo (normalisée pour un lecteur « D: »).</summary>
+    private sealed record Candidate(
+        string FullPath,
+        string RelativePath,
+        string Title,
+        string Author,
+        string? Isbn,
+        string? ContentId,
+        EpubFingerprint Fingerprint);
+
     public static string DeviceRoot(KoboDeviceInfo device)
     {
         var root = device?.DrivePath ?? "";
@@ -90,9 +97,6 @@ public static class KoboPlacement
         return string.IsNullOrWhiteSpace(root) ? "" : Path.GetFullPath(root);
     }
 
-    /// <summary>Chemin relatif cible pour un livre local (sans la racine du
-    /// volume). Extension conservée ; auteur/série/titre nettoyés pour
-    /// Windows/FAT32 sans jamais traduire les métadonnées.</summary>
     public static string BuildRelativePath(Book book)
     {
         var author = SanitizeSegment(string.IsNullOrWhiteSpace(book.Author) ? UnknownAuthor : book.Author);
@@ -107,9 +111,6 @@ public static class KoboPlacement
         return Path.Combine(segments.ToArray());
     }
 
-    /// <summary>Extension conservée d'un fichier EPUB local : reconnaît la
-    /// double extension Kobo « .kepub.epub » avant « .epub », sinon l'extension
-    /// du chemin, avec repli « .epub ».</summary>
     public static string BookExtension(string filePath)
     {
         var name = Path.GetFileName(filePath ?? "");
@@ -121,9 +122,6 @@ public static class KoboPlacement
         return extension;
     }
 
-    /// <summary>Nettoie un nom de dossier/fichier pour Windows et FAT32 :
-    /// caractères interdits remplacés, points/espaces de fin retirés, longueur
-    /// bornée. Ne traduit jamais le contenu.</summary>
     public static string SanitizeSegment(string value)
     {
         var sanitized = (value ?? "").Trim();
@@ -141,19 +139,80 @@ public static class KoboPlacement
         return sanitized;
     }
 
-    /// <summary>Construit le plan de synchronisation (empreintes calculées en
-    /// lecture seule ; aucune écriture).</summary>
+    /// <summary>Plan de synchronisation à partir du catalogue physique réel
+    /// (recommandé : utilisé par l'application).</summary>
+    public static KoboPlacementPlan Build(
+        IReadOnlyList<Book> localBooks,
+        KoboCatalogReadResult catalog,
+        KoboDeviceInfo device,
+        EpubFingerprintService? fingerprintService = null)
+    {
+        ArgumentNullException.ThrowIfNull(catalog);
+        var dbByPath = new Dictionary<string, KoboCatalogBook>(StringComparer.OrdinalIgnoreCase);
+        foreach (var match in catalog.MatchedBooks)
+            dbByPath.TryAdd(Path.GetFullPath(match.PhysicalBook.FullPath), match.DatabaseBook);
+
+        var service = fingerprintService ?? new EpubFingerprintService();
+        var candidates = new List<Candidate>();
+        foreach (var physical in catalog.PhysicalBooks)
+        {
+            var fp = physical.Fingerprint;
+            if (fp is null)
+            {
+                try { fp = service.Compute(physical.FullPath); }
+                catch (EpubFormatException) { continue; }
+            }
+            dbByPath.TryGetValue(Path.GetFullPath(physical.FullPath), out var dbBook);
+            candidates.Add(new Candidate(
+                physical.FullPath,
+                physical.RelativePath,
+                dbBook?.Title ?? "",
+                dbBook?.Author ?? "",
+                dbBook?.Isbn,
+                dbBook?.ContentId,
+                fp));
+        }
+        return BuildCore(localBooks, candidates, device, service);
+    }
+
+    /// <summary>Plan de synchronisation à partir des entrées de base classées
+    /// (compatibilité ; seules les entrées physiquement présentes avec un
+    /// fichier réel sont considérées — les références distantes/orphelines ne
+    /// bloquent jamais).</summary>
     public static KoboPlacementPlan Build(
         IReadOnlyList<Book> localBooks,
         IReadOnlyList<KoboCatalogBook> catalog,
         KoboDeviceInfo device,
         EpubFingerprintService? fingerprintService = null)
     {
-        ArgumentNullException.ThrowIfNull(localBooks);
-        ArgumentNullException.ThrowIfNull(catalog);
-        ArgumentNullException.ThrowIfNull(device);
-        var fingerprints = fingerprintService ?? new EpubFingerprintService();
+        var service = fingerprintService ?? new EpubFingerprintService();
+        var candidates = new List<Candidate>();
+        var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in catalog.Where(e =>
+                     e.Status == KoboCatalogItemStatus.PresentOnDevice &&
+                     !string.IsNullOrWhiteSpace(e.LocalFullPath) && File.Exists(e.LocalFullPath)))
+        {
+            // Plusieurs entrées de base peuvent pointer vers le même fichier :
+            // un fichier physique = un seul candidat (aucun double comptage).
+            if (!seenPaths.Add(Path.GetFullPath(entry.LocalFullPath)))
+                continue;
+            EpubFingerprint fp;
+            try { fp = service.Compute(entry.LocalFullPath); }
+            catch (EpubFormatException) { continue; }
+            candidates.Add(new Candidate(entry.LocalFullPath, entry.LocalRelativePath,
+                entry.Title, entry.Author, entry.Isbn, entry.ContentId, fp));
+        }
+        return BuildCore(localBooks, candidates, device, service);
+    }
 
+    private static KoboPlacementPlan BuildCore(
+        IReadOnlyList<Book> localBooks,
+        List<Candidate> candidates,
+        KoboDeviceInfo device,
+        EpubFingerprintService fingerprints)
+    {
+        ArgumentNullException.ThrowIfNull(localBooks);
+        ArgumentNullException.ThrowIfNull(device);
         var root = DeviceRoot(device);
         var cache = new Dictionary<string, EpubFingerprint?>(StringComparer.OrdinalIgnoreCase);
         EpubFingerprint? Fingerprint(string? path)
@@ -163,34 +222,11 @@ public static class KoboPlacement
             if (cache.TryGetValue(path, out var cached))
                 return cached;
             EpubFingerprint? result;
-            try
-            {
-                result = fingerprints.Compute(path);
-            }
-            catch (EpubFormatException)
-            {
-                result = null;
-            }
+            try { result = fingerprints.Compute(path); }
+            catch (EpubFormatException) { result = null; }
             cache[path] = result;
             return result;
         }
-
-        var deviceById = new Dictionary<string, KoboCatalogBook>(StringComparer.Ordinal);
-        foreach (var entry in catalog)
-            deviceById.TryAdd(entry.ContentId, entry);
-
-        // Livres physiquement présents sur la liseuse, avec empreintes calculées
-        // sur les fichiers réels (lecture seule).
-        var present = new List<(KoboCatalogBook Entry, EpubFingerprint Fingerprint)>();
-        foreach (var entry in catalog.Where(c => c.Status == KoboCatalogItemStatus.PresentOnDevice))
-        {
-            var fp = Fingerprint(entry.LocalFullPath);
-            if (fp is not null)
-                present.Add((entry, fp));
-        }
-        var allDeviceBooks = catalog
-            .Select(c => new DeviceBook(c.ContentId, c.Title, c.Author, c.Isbn))
-            .ToList();
 
         var byTarget = new Dictionary<string, List<Book>>(StringComparer.OrdinalIgnoreCase);
         foreach (var book in localBooks)
@@ -200,10 +236,8 @@ public static class KoboPlacement
                 byTarget[rel] = list = [];
             list.Add(book);
         }
-        var collidingTargets = byTarget
-            .Where(kv => kv.Value.Count > 1)
-            .Select(kv => kv.Key)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var collidingTargets = byTarget.Where(kv => kv.Value.Count > 1)
+            .Select(kv => kv.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         var entries = new List<KoboPlacementEntry>();
         foreach (var book in localBooks)
@@ -214,11 +248,9 @@ public static class KoboPlacement
             if (string.IsNullOrEmpty(root))
             {
                 entries.Add(new KoboPlacementEntry(book, null, KoboPlacementKind.Impossible,
-                    "Impossible", rel, "",
-                    ["Volume de la liseuse non accessible."], false));
+                    "Impossible", rel, "", ["Volume de la liseuse non accessible."], false));
                 continue;
             }
-
             if (collidingTargets.Contains(rel))
             {
                 entries.Add(new KoboPlacementEntry(book, null, KoboPlacementKind.Conflict,
@@ -226,7 +258,6 @@ public static class KoboPlacement
                     [$"Collision de nom avec un autre livre local : {rel}"], false));
                 continue;
             }
-
             var localFp = Fingerprint(book.FilePath);
             if (localFp is null)
             {
@@ -236,8 +267,8 @@ public static class KoboPlacement
                 continue;
             }
 
-            // 0) Destination déjà occupée (idempotence même avant scan Nickel,
-            //    ou collision avec un fichier différent → jamais d'écrasement).
+            // Destination déjà occupée : idempotence (même contenu) ou conflit
+            // (contenu différent) — jamais d'écrasement.
             if (File.Exists(full))
             {
                 var targetFp = Fingerprint(full);
@@ -262,61 +293,80 @@ public static class KoboPlacement
             }
 
             // 1) SHA-256 binaire identique.
-            var binaryMatches = present.Where(p => p.Fingerprint.BinarySha256 == localFp.BinarySha256).ToList();
-            if (binaryMatches.Count > 0)
+            var binary = candidates.Where(c => c.Fingerprint.BinarySha256 == localFp.BinarySha256).ToList();
+            if (binary.Count > 0)
             {
-                AddMatch(entries, book, rel, full, binaryMatches, localFp, KoboPlacementKind.AlreadyPresentBinary,
+                AddFingerprintMatch(entries, book, rel, full, binary, KoboPlacementKind.AlreadyPresentBinary,
                     "Déjà présent", "SHA-256 binaire identique");
                 continue;
             }
 
-            // 2) Empreinte structurelle complète identique.
-            var structuralMatches = present
-                .Where(p => p.Fingerprint.StructuralSha256 == localFp.StructuralSha256)
-                .ToList();
-            if (structuralMatches.Count > 0)
+            // 2) Structurel complet identique.
+            var structural = candidates.Where(c => c.Fingerprint.StructuralSha256 == localFp.StructuralSha256).ToList();
+            if (structural.Count > 0)
             {
-                AddMatch(entries, book, rel, full, structuralMatches, localFp, KoboPlacementKind.AlreadyPresentStructural,
+                AddFingerprintMatch(entries, book, rel, full, structural, KoboPlacementKind.AlreadyPresentStructural,
                     "Déjà présent — contenu identique", "empreinte structurelle complète identique (conteneur ZIP différent)");
                 continue;
             }
 
-            // 3) Empreinte structurelle secondaire identique (exclusions documentées).
-            var secondaryMatches = present
-                .Where(p => p.Fingerprint.StructuralSecondarySha256 == localFp.StructuralSecondarySha256)
-                .ToList();
-            if (secondaryMatches.Count > 0)
-            {
-                AddMatch(entries, book, rel, full, secondaryMatches, localFp, KoboPlacementKind.ProbableMatch,
-                    "Correspondance probable", "empreinte structurelle secondaire identique (exclusions documentées : " +
-                    string.Join(", ", EpubFingerprintService.SecondaryExcludedResources) + ") — correspondance forte à examiner");
-                continue;
-            }
-
-            // 4) Empreinte textuelle identique (indice secondaire, jamais certain).
-            var textMatches = localFp.ChapterCount > 0
-                ? present.Where(p => p.Fingerprint.ChapterCount > 0 &&
-                                     p.Fingerprint.TextSha256 == localFp.TextSha256).ToList()
+            // 3) Textuel identique (forte indication de même ouvrage, non certain).
+            var textual = localFp.ChapterCount > 0
+                ? candidates.Where(c => c.Fingerprint.ChapterCount > 0 &&
+                                        c.Fingerprint.TextSha256 == localFp.TextSha256).ToList()
                 : [];
-            if (textMatches.Count > 0)
+            if (textual.Count > 0)
             {
-                AddMatch(entries, book, rel, full, textMatches, localFp, KoboPlacementKind.ProbableMatch,
-                    "Correspondance probable", "empreinte textuelle identique — correspondance probable, non certaine");
+                AddFingerprintMatch(entries, book, rel, full, textual, KoboPlacementKind.ProbableMatch,
+                    "Correspondance probable", "empreinte textuelle identique — forte indication, non certaine");
                 continue;
             }
 
-            // 5) Métadonnées / lien Kobo : critères complémentaires uniquement,
-            //    jamais une fusion automatique → candidat ambigu à examiner.
-            var metadataCandidates = FindMetadataCandidates(book, present, deviceById, allDeviceBooks);
-            if (metadataCandidates.Count > 0)
+            // 3bis) Structurel secondaire (exclusions documentées) — entre
+            // textuel et métadonnées.
+            var secondary = candidates
+                .Where(c => c.Fingerprint.StructuralSecondarySha256 == localFp.StructuralSecondarySha256)
+                .ToList();
+            if (secondary.Count > 0)
             {
-                entries.Add(new KoboPlacementEntry(book, metadataCandidates[0].ContentId, KoboPlacementKind.Ambiguous,
-                    "Ambigu", rel, full,
-                    [
-                        $"Aucune empreinte de contenu concordante ; {metadataCandidates.Count} candidat(s) métadonnées/lien :",
-                        .. metadataCandidates.Select(c => $"  • « {c.Title} » ({c.ContentId})"),
-                        "Aucune fusion ni copie automatique — intervention manuelle requise.",
-                    ], false));
+                AddFingerprintMatch(entries, book, rel, full, secondary, KoboPlacementKind.ProbableMatch,
+                    "Correspondance probable", "empreinte structurelle secondaire identique (exclusions documentées)");
+                continue;
+            }
+
+            // 4–6) Métadonnées : uniquement sur les fichiers physiques réellement
+            //      présents (jamais les références distantes/orphelines SQL).
+            var credible = new List<(Candidate Cand, int Score, string Reason)>();
+            foreach (var c in candidates.Where(c => !string.IsNullOrWhiteSpace(c.Title)))
+            {
+                var (score, reason) = MetadataCredibility(book, c);
+                if (score > 0)
+                    credible.Add((c, score, reason));
+            }
+            if (credible.Count > 0)
+            {
+                var bestScore = credible.Max(x => x.Score);
+                var best = credible.Where(x => x.Score == bestScore).ToList();
+                if (best.Count > 1)
+                {
+                    entries.Add(new KoboPlacementEntry(book, null, KoboPlacementKind.Ambiguous,
+                        "Ambigu", rel, full,
+                        [
+                            $"{best.Count} candidats crédibles de même niveau (score {bestScore}) :",
+                            .. best.Select(x => $"  • « {x.Cand.Title} » ({x.Cand.ContentId ?? x.Cand.FullPath}) — {x.Reason}"),
+                            "Intervention manuelle requise — aucune copie automatique.",
+                        ], false));
+                }
+                else
+                {
+                    var chosen = best[0];
+                    entries.Add(new KoboPlacementEntry(book, chosen.Cand.ContentId, KoboPlacementKind.ProbableMatch,
+                        "Correspondance probable", rel, full,
+                        [
+                            $"{chosen.Reason} avec « {chosen.Cand.Title} » ({chosen.Cand.ContentId ?? chosen.Cand.FullPath})",
+                            "Correspondance probable NON assimilée à une présence physique — aucun envoi automatique.",
+                        ], false));
+                }
                 continue;
             }
 
@@ -328,10 +378,9 @@ public static class KoboPlacement
         return new KoboPlacementPlan(entries);
     }
 
-    private static void AddMatch(
+    private static void AddFingerprintMatch(
         List<KoboPlacementEntry> entries, Book book, string rel, string full,
-        List<(KoboCatalogBook Entry, EpubFingerprint Fingerprint)> matches,
-        EpubFingerprint localFp, KoboPlacementKind singleKind, string singleSummary, string reason)
+        List<Candidate> matches, KoboPlacementKind singleKind, string singleSummary, string reason)
     {
         if (matches.Count > 1)
         {
@@ -339,60 +388,76 @@ public static class KoboPlacement
                 "Ambigu", rel, full,
                 [
                     $"{matches.Count} correspondances de même niveau ({reason}) :",
-                    .. matches.Select(m => $"  • « {m.Entry.Title} » ({m.Entry.ContentId}) — {m.Entry.LocalRelativePath}"),
-                    "Aucune fusion ni copie automatique — intervention manuelle requise.",
+                    .. matches.Select(m => $"  • « {(string.IsNullOrEmpty(m.Title) ? Path.GetFileName(m.FullPath) : m.Title)} » — {m.RelativePath}"),
+                    "Intervention manuelle requise — aucune copie automatique.",
                 ], false));
             return;
         }
-
         var match = matches[0];
-        entries.Add(new KoboPlacementEntry(book, match.Entry.ContentId, singleKind, singleSummary, rel, full,
+        var label = string.IsNullOrEmpty(match.Title) ? Path.GetFileName(match.FullPath) : match.Title;
+        entries.Add(new KoboPlacementEntry(book, match.ContentId, singleKind, singleSummary, rel, full,
             [
-                $"{reason} avec « {match.Entry.Title} » ({match.Entry.ContentId})",
-                $"Fichier existant : {match.Entry.LocalRelativePath}",
-                "Le livre existant reste à son emplacement actuel (aucun déplacement ni suppression).",
+                $"{reason} avec « {label} »" + (match.ContentId is null ? "" : $" ({match.ContentId})"),
+                $"Fichier existant : {match.RelativePath} (laissé à son emplacement actuel).",
             ], false));
     }
 
-    private static List<DeviceBook> FindMetadataCandidates(
-        Book book,
-        IReadOnlyList<(KoboCatalogBook Entry, EpubFingerprint Fingerprint)> present,
-        IReadOnlyDictionary<string, KoboCatalogBook> deviceById,
-        IReadOnlyList<DeviceBook> allDeviceBooks)
+    private static (int Score, string Reason) MetadataCredibility(Book local, Candidate candidate)
     {
-        var candidates = new List<DeviceBook>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        // Lien Kobo déjà connu et relié à un fichier PHYSIQUE présent : indice
+        // fort (les liens vers des entrées orphelines/distantes n'ont pas de
+        // candidat et ne bloquent donc jamais l'envoi).
+        if (!string.IsNullOrWhiteSpace(local.KoboContentId) &&
+            !string.IsNullOrWhiteSpace(candidate.ContentId) &&
+            string.Equals(local.KoboContentId, candidate.ContentId, StringComparison.Ordinal))
+            return (85, "identifiant Kobo connu relié à un fichier physique présent");
 
-        void Add(string id, string title, string author, string? isbn)
+        var authorsOk = AuthorsCompatible(local.Author, candidate.Author);
+        var localIsbn = KoboBookMatcher.IsbnKey(local.Isbn);
+        var deviceIsbn = KoboBookMatcher.IsbnKey(candidate.Isbn);
+        if (localIsbn.Length > 0 && deviceIsbn.Length > 0)
         {
-            if (seen.Add(id))
-                candidates.Add(new DeviceBook(id, title, author, isbn));
+            if (localIsbn == deviceIsbn && authorsOk)
+                return (80, "ISBN identique et auteur compatible");
+            // Deux ISBN distincts = deux éditions distinctes : jamais une
+            // correspondance par le seul titre (règle projet existante).
+            return (0, "");
         }
 
-        // Lien Kobo connu (association existante), même si le contenu diffère.
-        if (!string.IsNullOrWhiteSpace(book.KoboContentId) &&
-            deviceById.TryGetValue(book.KoboContentId, out var linked))
-            Add(linked.ContentId, linked.Title, linked.Author, linked.Isbn);
+        var localTitle = KoboBookMatcher.Normalize(local.Title);
+        var deviceTitle = KoboBookMatcher.Normalize(candidate.Title);
+        if (localTitle.Length == 0 || deviceTitle.Length == 0 || !authorsOk)
+            return (0, "");
+        if (localTitle == deviceTitle)
+            return (70, "titre normalisé et auteur compatible");
+        if (TitleClosish(localTitle, deviceTitle))
+            return (60, "titre proche et auteur compatible");
+        return (0, "");
+    }
 
-        // Correspondances de métadonnées fiables (score > 40, hors « édition
-        // différente » ; le titre seul/score 50 n'est pas retenu comme preuve).
-        var (autoLinks, suggestions) = KoboBookMatcher.Match([book], allDeviceBooks);
-        if (autoLinks.TryGetValue(book.Id, out var autoId))
-        {
-            var entry = deviceById[autoId];
-            Add(entry.ContentId, entry.Title, entry.Author, entry.Isbn);
-        }
-        foreach (var s in suggestions.Where(s => s.Score > 40))
-        {
-            if (deviceById.TryGetValue(s.DeviceContentId, out var entry))
-                Add(entry.ContentId, entry.Title, entry.Author, entry.Isbn);
-        }
+    private static bool TitleClosish(string a, string b)
+    {
+        if (a == b) return true;
+        var shorter = a.Length <= b.Length ? a : b;
+        var longer = a.Length <= b.Length ? b : a;
+        if (shorter.Length < 8) return false;
+        if (longer.StartsWith(shorter, StringComparison.Ordinal))
+            return longer.Length == shorter.Length || longer[shorter.Length] == ' ';
+        return longer.Contains(" " + shorter + " ", StringComparison.Ordinal)
+            || longer.EndsWith(" " + shorter, StringComparison.Ordinal);
+    }
 
-        var presentEntries = present.Select(p => p.Entry).ToList();
-        var fuzzy = KoboSimilarity.FindFuzzyCandidate(book, presentEntries);
-        if (fuzzy is not null && deviceById.TryGetValue(fuzzy.DeviceContentId, out var fuzzyEntry))
-            Add(fuzzyEntry.ContentId, fuzzyEntry.Title, fuzzyEntry.Author, fuzzyEntry.Isbn);
-
-        return candidates;
+    private static bool AuthorsCompatible(string? localAuthor, string? deviceAuthor)
+    {
+        var a = KoboBookMatcher.Normalize(localAuthor ?? "");
+        var b = KoboBookMatcher.Normalize(deviceAuthor ?? "");
+        if (a.Length < 3 || b.Length < 3)
+            return false;
+        if (a == b) return true;
+        var shorter = a.Length <= b.Length ? a : b;
+        var longer = a.Length <= b.Length ? b : a;
+        return longer.StartsWith(shorter + " ", StringComparison.Ordinal)
+            || longer.EndsWith(" " + shorter, StringComparison.Ordinal)
+            || longer.Contains(" " + shorter + " ", StringComparison.Ordinal);
     }
 }

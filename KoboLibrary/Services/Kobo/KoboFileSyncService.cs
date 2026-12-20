@@ -9,7 +9,23 @@ public sealed record KoboFileSyncItemResult(
     bool Success,
     KoboPlacementKind Kind,
     string Message,
-    string? DestinationPath);
+    string? DestinationPath,
+    string Sha256 = "",
+    long SizeBytes = 0,
+    bool NickelIntegrationObserved = false)
+{
+    /// <summary>Vrai uniquement si le fichier vient d'être copié et vérifié
+    /// sur le volume — jamais une preuve d'intégration par Nickel.</summary>
+    public bool CopiedToDevice => Success && Kind == KoboPlacementKind.NewToSend;
+
+    /// <summary>État lisible distinguant copie vérifiée, présence préalable et
+    /// échec. L'intégration Nickel n'est jamais déclarée ici.</summary>
+    public string OutcomeLabel => Success
+        ? Kind == KoboPlacementKind.NewToSend
+            ? "Copié sur la liseuse — intégration Nickel non encore constatée"
+            : "Déjà présent sur la liseuse (aucune copie)"
+        : "Échec de copie";
+}
 
 public sealed record KoboFileSyncProgress(int Index, int Total, string Title, string Status);
 
@@ -97,8 +113,10 @@ public sealed class KoboFileSyncService
         }
 
         string sourceHash;
+        long sourceSize;
         try
         {
+            sourceSize = new FileInfo(book.FilePath).Length;
             sourceHash = ComputeSha256(book.FilePath);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -121,12 +139,21 @@ public sealed class KoboFileSyncService
 
         if (File.Exists(destination))
         {
-            var existingHash = ComputeSha256(destination);
-            if (existingHash == sourceHash)
+            try
             {
-                progress?.Report(new KoboFileSyncProgress(index, total, book.Title, "déjà présent"));
-                return new KoboFileSyncItemResult(book, true, KoboPlacementKind.AlreadyPresentBinary,
-                    "Déjà présent (contenu identique) — aucune copie.", destination);
+                var existingHash = ComputeSha256(destination);
+                if (existingHash == sourceHash && new FileInfo(destination).Length == sourceSize)
+                {
+                    progress?.Report(new KoboFileSyncProgress(index, total, book.Title, "déjà présent"));
+                    return new KoboFileSyncItemResult(book, true, KoboPlacementKind.AlreadyPresentBinary,
+                        "Déjà présent sur la liseuse (contenu identique vérifié par taille + SHA-256) — aucune copie.",
+                        destination, existingHash, sourceSize);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return new KoboFileSyncItemResult(book, false, entry.Kind,
+                    $"Vérification du fichier déjà présent impossible : {ex.Message}", destination);
             }
             return new KoboFileSyncItemResult(book, false, KoboPlacementKind.Conflict,
                 $"Un fichier différent existe déjà à cet emplacement : {destination}", destination);
@@ -143,17 +170,45 @@ public sealed class KoboFileSyncService
             File.Copy(book.FilePath, temp);
 
             var copiedHash = ComputeSha256(temp);
-            if (copiedHash != sourceHash)
+            var copiedSize = new FileInfo(temp).Length;
+            if (copiedHash != sourceHash || copiedSize != sourceSize)
             {
                 TryDelete(temp);
                 return new KoboFileSyncItemResult(book, false, entry.Kind,
-                    "Vérification SHA-256 de la copie en échec — fichier temporaire supprimé.", destination);
+                    "Vérification taille/SHA-256 du fichier temporaire en échec — fichier temporaire supprimé.", destination);
             }
 
             progress?.Report(new KoboFileSyncProgress(index, total, book.Title, "finalisation"));
             File.Move(temp, destination, overwrite: false);
+
+            // Re-lecture indépendante du fichier final après File.Move :
+            // présence, taille et SHA-256 doivent correspondre à la source.
+            progress?.Report(new KoboFileSyncProgress(index, total, book.Title, "vérification"));
+            string finalHash;
+            long finalSize;
+            try
+            {
+                finalSize = new FileInfo(destination).Length;
+                finalHash = ComputeSha256(destination);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                TryDelete(destination);
+                return new KoboFileSyncItemResult(book, false, entry.Kind,
+                    $"Vérification du fichier copié impossible après copie ({ex.Message}) — copie annulée.", destination);
+            }
+            if (finalHash != sourceHash || finalSize != sourceSize)
+            {
+                TryDelete(destination);
+                return new KoboFileSyncItemResult(book, false, entry.Kind,
+                    "Vérification finale taille/SHA-256 en échec — copie supprimée, intégration Nickel non effectuée.",
+                    destination);
+            }
+
             return new KoboFileSyncItemResult(book, true, entry.Kind,
-                $"Copié vers {entry.TargetRelativePath} (import Nickel au prochain scan USB).", destination);
+                $"Copié vers {entry.TargetRelativePath} et vérifié (taille {finalSize} octets + SHA-256). " +
+                "Intégration Nickel non encore constatée — déconnectez/rebranchez la liseuse puis relancez le diagnostic.",
+                destination, finalHash, finalSize);
         }
         catch (IOException ex)
         {

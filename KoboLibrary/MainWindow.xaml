@@ -180,7 +180,7 @@
                                FontWeight="Bold" Margin="12,14,0,10"/>
                     <Button x:Name="KoboSyncButton" Content="📱   Gestion de la liseuse Kobo…" HorizontalContentAlignment="Left"
                             Background="Transparent" Margin="0,0,0,5" Click="KoboSyncButton_Click"
-                            ToolTip="Synchronisation Kobo en lecture seule — les modifications et transferts vers la liseuse ne sont pas disponibles dans cette version."/>
+                            ToolTip="Gestion de la liseuse Kobo : catalogue physique réel, import lecture seule, copie des nouveaux EPUB (aucune écriture dans KoboReader.sqlite) et sauvegardes vérifiées."/>
 
                     <TextBlock Text="PARAMÈTRES" Foreground="{StaticResource MutedBrush}" FontSize="10"
                                FontWeight="Bold" Margin="12,14,0,10"/>

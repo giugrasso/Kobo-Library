@@ -85,24 +85,32 @@ compris s'il est redirigé vers OneDrive) :
   `.kobo\KoboReader.sqlite`, ex. Kobo Clara BW) : l'application identifie le
   volume par son libellé, son système de fichiers, son numéro de série et son
   firmware (`.kobo\version`), puis propose la page « Gestion de la liseuse
-  Kobo » en **lecture seule** : diagnostic du schéma, catalogue physique,
-  progression/annotations/mots, comparaison, préparation des transferts,
+  Kobo » en **lecture seule pour la base** : diagnostic du schéma, catalogue
+  physique réel (fichiers énumérés sur le volume, hors `.kobo`), rapport de
+  diagnostic, progression/annotations/mots, comparaison, copie des nouveaux
+  EPUB (sans écriture dans `KoboReader.sqlite`), préparation des transferts,
   vérification/test de restauration des sauvegardes PC et historique.
 - **Retrait de la liseuse** : les opérations en cours s'interrompent avec un
   message compréhensible ; l'application reste utilisable.
 
-## 4. Sécurité — synchronisation en lecture seule
+## 4. Sécurité — synchronisation en lecture seule pour la base
 
 L'interface affiche explicitement :
 
-> **Synchronisation Kobo en lecture seule — les modifications et transferts
-> vers la liseuse ne sont pas disponibles dans cette version.**
+> **Synchronisation Kobo en lecture seule pour la base : la copie de nouveaux
+> EPUB est disponible ; aucune écriture dans KoboReader.sqlite — Nickel
+> intègre les fichiers au prochain scan USB. L'intégration Nickel n'est jamais
+> annoncée avant constat après reconnexion.**
 
 - `DeviceWritesAllowed` reste `false` ; aucun writer (`KoboReplacementWriter`,
   `KoboContentWriter`) n'est appelé ni câblé dans l'interface.
+- Les nouveaux EPUB sont copiés dans `KoboLibrary/...` sur le volume (EPUB
+  validé, taille + SHA-256 vérifiés après `File.Move`), sans jamais écraser,
+  déplacer ni supprimer un livre existant. Une copie vérifiée est annoncée
+  « Copié sur la liseuse — intégration Nickel non encore constatée ».
 - Le bouton « Exécuter les transferts vers la liseuse » est visible dans
   l'onglet « Préparation transferts » mais **désactivé** avec explication.
-- Aucune modification de `KoboReader.sqlite`, aucun transfert, aucun
-  remplacement de base, aucune suppression de sauvegarde.
+- Aucune modification de `KoboReader.sqlite`, aucun remplacement de base,
+  aucune suppression de sauvegarde.
 - L'absence de sidecars/PID/verrou Windows ne prouve pas que le firmware
   Nickel a fermé la base ; cet avertissement est affiché dans l'application.

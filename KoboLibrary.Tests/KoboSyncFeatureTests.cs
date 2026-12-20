@@ -169,7 +169,9 @@ public class KoboSyncFeatureTests : IDisposable
         var (multiEntry2, _) = WriteDeviceEpub(device, "file:///mnt/onboard/D/M2.kepub.epub",
             "D/M2.kepub.epub", multiBytes, title: "Exemplaire 2");
 
-        // 5) Métadonnées seules sans empreinte concordante → ambigu (jamais fusion auto).
+        // 5) Métadonnées fortes uniques (titre + auteur) sans empreinte
+        //    concordante → correspondance probable (jamais assimilée à une
+        //    présence physique, aucune copie automatique).
         var (metaLocal, _) = WriteLocalEpub("meta.epub", EpubBuilder.BuildBook("Livre métadonnées", "uid-meta"),
             title: "Livre métadonnées", author: "Auteur Meta", id: 5);
         var metaDeviceBytes = EpubFingerprintTests.BuildEpub(title: "Livre métadonnées", chapterText: "Contenu totalement autre");
@@ -188,16 +190,17 @@ public class KoboSyncFeatureTests : IDisposable
         Assert.Equal(KoboPlacementKind.AlreadyPresentStructural, plan.Entries.Single(e => e.Book.Id == 2).Kind);
         Assert.Equal(KoboPlacementKind.ProbableMatch, plan.Entries.Single(e => e.Book.Id == 3).Kind);
         Assert.Equal(KoboPlacementKind.Ambiguous, plan.Entries.Single(e => e.Book.Id == 4).Kind);
-        Assert.Equal(KoboPlacementKind.Ambiguous, plan.Entries.Single(e => e.Book.Id == 5).Kind);
+        Assert.Equal(KoboPlacementKind.ProbableMatch, plan.Entries.Single(e => e.Book.Id == 5).Kind);
         Assert.Equal(KoboPlacementKind.NewToSend, plan.Entries.Single(e => e.Book.Id == 6).Kind);
         Assert.Equal(1, plan.NewCount);
         Assert.Equal(1, plan.AlreadyPresentBinaryCount);
         Assert.Equal(1, plan.AlreadyPresentStructuralCount);
-        Assert.Equal(1, plan.ProbableMatchCount);
-        Assert.Equal(2, plan.AmbiguousCount);
+        Assert.Equal(2, plan.ProbableMatchCount);
+        Assert.Equal(1, plan.AmbiguousCount);
         Assert.Equal(0, plan.ConflictCount);
         Assert.True(plan.Entries.Single(e => e.Book.Id == 6).Executable);
         Assert.False(plan.Entries.Single(e => e.Book.Id == 1).Executable);
+        Assert.False(plan.Entries.Single(e => e.Book.Id == 5).Executable);
     }
 
     [Fact]
@@ -322,6 +325,8 @@ public class KoboSyncFeatureTests : IDisposable
 
         Assert.Equal(0, result.CopiedCount);
         Assert.Equal(1, result.FailedCount);
+        Assert.Equal("Échec de copie", result.Items.Single().OutcomeLabel);
+        Assert.False(result.Items.Single().NickelIntegrationObserved);
         Assert.Contains("différent", result.Items.Single().Message, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(new byte[] { 0x01, 0x02, 0x03 }, File.ReadAllBytes(dest)); // jamais écrasé
     }

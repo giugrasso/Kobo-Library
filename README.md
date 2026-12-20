@@ -2,7 +2,7 @@
 
 Application Windows WPF en .NET 10 (LTS). Interface sombre inspirée des bibliothèques de jeux vidéo.
 
-**Synchronisation Kobo en lecture seule — les modifications et transferts vers la liseuse ne sont pas disponibles dans cette version.**
+**Synchronisation Kobo : lecture seule pour la base — la copie de nouveaux EPUB est disponible, sans aucune écriture dans `KoboReader.sqlite` ; Nickel intègre les fichiers au prochain scan USB.**
 
 ## Installation Windows (version 1.0)
 
@@ -146,45 +146,51 @@ même niveau de confidentialité qu'une variable d'environnement Windows.
   d'outils. La progression reste consultable sans liseuse ; la liseuse reste la
   source de référence (une valeur locale plus récente n'écrase jamais une
   valeur liseuse fiable).
-- **Synchronisation des nouveaux livres (lecture seule vis-à-vis de la base
-  Kobo)** : boutons « ⇅ Synchroniser la sélection » et « ⇅ Tout synchroniser »
-  dans la fenêtre Kobo. Les livres **déjà présents restent à leur emplacement
-  actuel** (aucune réorganisation, aucun déplacement, aucune suppression) ; les
-  **nouveaux** livres sont copiés dans `KoboLibrary/Author/[Series/]Book/Book.epub`
-  (idempotent, jamais d'écrasement, vérification SHA, EPUB validé). La
-  reconnaissance des livres déjà présents utilise `EpubFingerprintService` :
-  SHA-256 binaire → « Déjà présent », empreinte structurelle complète (toutes
-  ressources, compression/dates/ordre ZIP ignorés) → « Déjà présent — contenu
-  identique », empreinte structurelle secondaire (exclusions documentées) ou
-  textuelle → « Correspondance probable », métadonnées seules → « Ambigu ».
-  Nickel importe les nouveaux fichiers à son prochain scan USB. **Aucune
-  écriture dans `KoboReader.sqlite`**. Détail : `docs/kobo-synchronisation.md`.
-- **Gestion de la liseuse Kobo (phase lecture seule)** — bouton « 📱
+- **Catalogue physique réel et synchronisation des nouveaux livres (lecture
+  seule vis-à-vis de la base Kobo)** : le nombre de livres sur la liseuse est
+  énuméré depuis le système de fichiers du volume (`.epub`/`.kepub.epub`, hors
+  `.kobo`), jamais déduit des lignes SQL. `KoboCatalogReadResult` distingue
+  `PhysicalBooks`, `KoboDatabaseBooks`, `MatchedBooks`, `OrphanedEntries`,
+  `UnindexedFiles` et `RemoteBooks` ; le rapport de diagnostic (onglet
+  « Diagnostic », export `.txt`) compare fichiers physiques, base Kobo et
+  reconnaissance Nickel. Les entrées SQL orphelines/distantes ne sont jamais
+  comptées comme livres ni utilisées comme candidats bloquants. Boutons
+  « ⇅ Synchroniser la sélection » et « ⇅ Tout synchroniser » : les livres
+  **déjà présents restent à leur emplacement actuel** (aucune réorganisation,
+  aucun déplacement, aucune suppression) ; les **nouveaux** livres sont copiés
+  dans `KoboLibrary/Author/[Series/]Book/Book.epub` (idempotent, jamais
+  d'écrasement, EPUB validé, taille + SHA-256 vérifiés après `File.Move`).
+  Rapprochement sur les seuls fichiers physiques : SHA-256 binaire → « Déjà
+  présent », empreinte structurelle complète → « Déjà présent — contenu
+  identique », empreinte textuelle/secondaire ou métadonnées fortes (ISBN ou
+  titre normalisé + auteur compatible) → « Correspondance probable », plusieurs
+  candidats crédibles → « Ambigu », aucun → « Nouveau ». Une copie vérifiée
+  est annoncée « Copié sur la liseuse — intégration Nickel non encore
+  constatée » ; Nickel importe les nouveaux fichiers à son prochain scan USB.
+  **Aucune écriture dans `KoboReader.sqlite`**. Détail :
+  `docs/kobo-synchronisation.md` et `docs/kobo-rapport-diagnostic-6-11.md`.
+- **Gestion de la liseuse Kobo (lecture seule pour la base)** — bouton « 📱
   Gestion de la liseuse Kobo… » de la sidebar. Un bandeau explicite indique :
-  « Synchronisation Kobo en lecture seule — les modifications et transferts
-  vers la liseuse ne sont pas disponibles dans cette version. » ; dans
-  l'onglet « Préparation transferts », le bouton « Exécuter les transferts
-  vers la liseuse » est visible mais désactivé avec explication. La liseuse branchée (lecteur contenant
+  « Synchronisation Kobo en lecture seule pour la base : la copie de nouveaux
+  EPUB est disponible ; aucune écriture dans KoboReader.sqlite — Nickel
+  intègre les fichiers au prochain scan USB. L'intégration Nickel n'est jamais
+  annoncée avant constat après reconnexion. » ; dans l'onglet « Préparation
+  transferts », le bouton « Exécuter les transferts vers la liseuse » est
+  visible mais désactivé avec explication. La liseuse branchée (lecteur contenant
   `.kobo\KoboReader.sqlite`) est identifiée sans ambiguïté : volume, système de
   fichiers, numéro de série et firmware lus dans `.kobo\version` (affichés
   dans la page, ou « inconnu » si absents — jamais inventés). La page est
   organisée en onglets : **Vue d'ensemble** (diagnostic, import, suggestions
   d'association avec bouton « Associer… » après confirmation — écriture locale
-  uniquement), **Catalogue liseuse** (titres, auteurs, série/tome, progression,
-  dernière lecture, temps de lecture, nombre d'annotations, et surtout
-  **classification explicite** : « Présent sur la liseuse » uniquement si le
-  fichier `file:///mnt/onboard/...` existe réellement sur le volume, est
-  lisible, non vide et au format EPUB/Kepub ; « Référence sans fichier local »
-  / « Contenu distant ou non téléchargé » (seulement si `IsDownloaded=false`
-  est explicite dans la base) pour les entrées `ContentType=6` sans chemin
-  fichier — jamais comptées comme livres installés ni associées
-  automatiquement ; « Fichier introuvable » ; « Indéterminé » (chemin invalide,
-  montage non résolu, extension inconnue, fichier vide/illisible) ;
-  « Contenu technique » exclu du catalogue utilisateur pour les chapitres
-  `ContentType=9` et ressources `ContentType=899`. Le compteur principal
-  « Livres sur la liseuse » ne compte que les fichiers physiquement confirmés,
-  les autres catégories sont comptées séparément avec des filtres dédiés),
-  **Comparaison** (associés physiques, liens vers entrées non physiques,
+  uniquement), **Catalogue liseuse** (compteur principal = **fichiers
+  physiques réels énumérés sur le volume hors `.kobo`**, jamais le nombre de
+  lignes SQL ; indexés dans la base Kobo/reconnus Nickel distingués des
+  fichiers non indexés « intégration Nickel non encore constatée » ;
+  entrées orphelines sans fichier physique et références distantes/sans chemin
+  séparées, jamais comptées comme livres physiques ni bloquantes ; contenus
+  techniques `ContentType=9/899` exclus ; filtres par source), **Diagnostic**
+  (rapport texte comparant fichiers physiques, base Kobo et reconnaissance
+  Nickel, export `.txt`), **Comparaison** (associés physiques, liens vers entrées non physiques,
   locaux seuls, présents uniquement sur la liseuse, références seules,
   incertains, suggestions limitées aux livres physiquement présents),
   **Préparation transferts** (plan indicatif en lecture seule : différences de
@@ -248,7 +254,7 @@ même niveau de confidentialité qu'une variable d'environnement Windows.
 - Kobo : lecture seule pour l'instant. L'import de la progression, des
   signets, des annotations et des mots fonctionne et a été validé sur une
   Kobo Clara BW réelle (base de la liseuse vérifiée inchangée), mais
-  **aucune écriture** n'est possible : le mécanisme du lot A (métadonnées
+  **aucune écriture SQL** n'est possible : le mécanisme du lot A (métadonnées
   bibliographiques) est testé sur copies synthétiques **et sur une copie
   réelle de la base** (diagnostic du 19/12/2026 : `KoboRealDatabaseWriteTests`
   réellement joué et réussi, base de la liseuse vérifiée inchangée), bloqué
@@ -256,16 +262,18 @@ même niveau de confidentialité qu'une variable d'environnement Windows.
   **Validation fonctionnelle réelle du 20/12/2026** (rapport
   `docs/kobo-validation-fonctionnelle-reelle.md`) : sur la Clara BW
   `P365692007761` (D:, firmware 4.9.77 build 4.46.23852), 17 livres
-  physiquement présents sur 27 entrées `ContentType=6` (fichiers `.kepub.epub`
-  réellement vérifiés sur D:), 10 références non téléchargées
-  (`IsDownloaded=false`), 0 fichier introuvable, 0 indéterminé, 2 302 contenus
-  techniques exclus ; `KoboReader.sqlite` inchangé (SHA-256 identique), aucun
-  transfert/remplacement, sauvegardes et bibliothèque locale restaurées à
-  l'identique après les tests. Corrections issues de cette validation :
-  rapprochement transfert (score « édition différente » ignoré, titre proche
-  préfixe/inclusion pour éviter les doublons), ComboBox/onglets sombres,
-  libellé périphérique lisible, mise en page catalogue/pied de page et
-  persistance de l'ISBN OPF à l'import.
+  `.kepub.epub` alors présents, 10 références non téléchargées, 2 302 contenus
+  techniques exclus. **Diagnostic réel du 21/12/2026** (rapport
+  `docs/kobo-rapport-diagnostic-6-11.md`) après suppression des anciens
+  livres et copie de 6 nouveaux EPUB : 6 fichiers physiques réels non indexés
+  dans `content`, 27 entrées `ContentType=6` dont 17 orphelines et 10 distantes,
+  plan sur 17 livres locaux = 6 déjà présents par SHA-256 + 11 nouveaux
+  exécutables, 0 ambigu ; `KoboReader.sqlite` inchangé (SHA-256 identique),
+  aucun sidecar créé ; bibliothèque locale non modifiée (copies en lecture
+  seule). Corrections antérieures conservées : rapprochement transfert (score
+  « édition différente » ignoré, titre proche préfixe/inclusion), ComboBox/
+  onglets sombres, libellé périphérique lisible, persistance de l'ISBN OPF à
+  l'import.
   Le writer de remplacement contrôlé (fichier de travail indépendant puis
   `File.Move(overwrite:true)`) est adapté à FAT32 : l'identité de fichier
   après remplacement est **informative** (elle change au move sur FAT32),
@@ -277,10 +285,11 @@ même niveau de confidentialité qu'une variable d'environnement Windows.
   refus SHA/absent/tiers). `DeviceWritesAllowed` reste `false` ; aucune
   écriture réelle n'a été effectuée sur la liseuse et la fermeture de Nickel
   ne peut pas être prouvée depuis Windows (absence de sidecars, de PID et de
-  verrou = indices seulement). La synchronisation ne couvre que la base
-  `.kobo/KoboReader.sqlite` : ni les caches de couvertures, ni l'envoi réel de
-  livres vers la liseuse (la « Préparation transferts » est un plan indicatif
-  en lecture seule). Classification du catalogue : l'absence de `file://`
+  verrou = indices seulement). La synchronisation copie uniquement les
+  nouveaux EPUB sur le volume (sans écrire `KoboReader.sqlite`, sans toucher
+  aux caches de couvertures ni déplacer/supprimer les livres existants) ; la
+  « Préparation transferts » reste un plan indicatif en lecture seule.
+  Classification du catalogue : l'absence de `file://`
   n'est jamais interprétée comme une preuve de disponibilité cloud ; seule une
   entrée sans chemin avec `IsDownloaded=false` explicite est signalée
   « Contenu distant ou non téléchargé » (sans distinguer cloud/archivé/
@@ -295,10 +304,13 @@ même niveau de confidentialité qu'une variable d'environnement Windows.
 - Publication autonome `win-x64` : `artifacts\publish\KoboLibrary-1.0.0-win-x64`
   (404 fichiers, 142,3 Mo, sans runtime .NET requis sur le PC cible, sans PDB
   ni données personnelles).
-- Build Release : 0 erreur, 0 avertissement ; **314/314 tests réussis** en
-  Release ; exécutable publié réellement lancé et testé avec la Kobo Clara BW
-  en lecture seule. Détail : `docs/release-1.0-validation.md` et
-  `docs/installation-windows.md`.
+- Build Release : 0 erreur, 0 avertissement ; **338/338 tests réussis** ;
+  validation réelle lecture seule du 21/12/2026 (6 livres physiques, 0 indexé,
+  6 non indexés, 17 orphelines, 10 distantes, plan 6 déjà présents + 11
+  nouveaux, base `D:` SHA-256 inchangée) consignée dans
+  `docs/kobo-rapport-diagnostic-6-11.md` ; publication autonome `win-x64`
+  reconstruite. Détail : `docs/installation-windows.md` et
+  `docs/release-1.0-validation.md` (validation historique du 20/12/2026).
 
 ## Prochaines étapes
 1. ~~Brancher la liseuse et jouer la préparation du lot A~~ — **FAIT le

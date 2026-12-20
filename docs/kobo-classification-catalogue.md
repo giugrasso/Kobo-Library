@@ -1,5 +1,14 @@
 # Classification du catalogue Kobo — livres physiques, références et contenus techniques
 
+> **Mise à jour du 21 décembre 2026 — mission corrective 6/11.** Le compteur
+> principal « livres physiques » provient désormais exclusivement du système
+> de fichiers (`KoboCatalogReadResult.PhysicalBooks`), et non des entrées
+> `ContentType=6` de la base. Voir `docs/kobo-rapport-diagnostic-6-11.md` et
+> `docs/kobo-synchronisation.md` : les entrées orphelines/distantes ne sont
+> plus comptées comme livres physiques ni utilisées comme candidats bloquants.
+> Les règles de classification ci-dessous restent valables pour qualifier
+> chaque entrée SQL.
+
 **Date : 20 décembre 2026** — prolonge la mission de finalisation
 (commit `7949bf1`). Aucun accès à `D:`/Kobo réelle, aucune écriture, aucun
 changement de `KoboReader.sqlite`, `DeviceWritesAllowed` reste `false`, aucun
@@ -85,33 +94,34 @@ Précisions :
   ni associées automatiquement à un EPUB local.
 - Aucune entrée n'est supprimée ni modifiée dans la base Kobo.
 
-## 3. Catalogue, interface et compteurs
+## 3. Catalogue, interface et compteurs (mis à jour le 21/12/2026)
 
 `KoboCatalogReadResult` expose :
 
-- `Books` : entrées `ContentType=6` classées ;
+- `PhysicalBooks` : fichiers `.epub`/`.kepub.epub`/`.kepub` réellement énumérés
+  sur le volume hors `.kobo` — **source unique de `PhysicalCount`/`PresentCount`** ;
+- `KoboDatabaseBooks` (`Books`) : entrées `ContentType=6` classées ;
+- `MatchedBooks` : correspondances entrée de base ↔ fichier physique ;
+- `OrphanedEntries` : entrées `file://` sans fichier physique ;
+- `UnindexedFiles` : fichiers physiques sans entrée base (intégration Nickel non
+  encore constatée) ;
+- `RemoteBooks` : références sans chemin fichier (distantes/non téléchargées) ;
 - `Technical` : entrées non-livres (`ContentType=9`, `899`, autres types),
-  exclues du catalogue utilisateur ;
-- `PresentCount` (**compteur principal « Livres sur la liseuse »** = seuls les
-  fichiers locaux confirmés) ;
-- `ReferenceWithoutLocalFileCount` (références + non téléchargés établis),
-  `RemoteOrNotDownloadedCount`, `MissingFileCount`, `UnknownBookCount`,
-  `TechnicalCount`, `UnknownNonBookCount`.
+  exclues du catalogue utilisateur.
 
 Dans `KoboSyncWindow` → onglet **Catalogue liseuse** :
 
-- compteur principal « LIVRES SUR LA LISEUSE » = `PresentCount` uniquement ;
-- affichage séparé des références sans fichier local, fichiers introuvables,
-  indéterminés et contenus techniques exclus ;
-- filtres : Tous les livres (hors technique), Présents physiquement,
-  Références sans fichier local, Fichiers introuvables, Indéterminés,
-  Contenus techniques (exclus, affichage limité aux 300 premières entrées avec
-  total réel) ;
-- chaque carte porte un badge de statut (`✓ Présent sur la liseuse`,
-  `◌ Référence sans fichier local`, `○ Contenu distant ou non téléchargé`,
-  `✗ Fichier introuvable`, `⚙ Contenu technique`, `? Indéterminé`), le détail
-  de la vérification, le chemin relatif éventuel, `IsDownloaded`, le format
-  reconnu et `ContentType`/`ContentID`.
+- compteur principal « LIVRES PHYSIQUEMENT PRÉSENTS SUR LA LISEUSE » =
+  `PhysicalCount` (fichiers réels, jamais le COUNT SQL) ;
+- lignes séparées : indexés dans la base Kobo (reconnus Nickel), non indexés
+  (intégration Nickel non encore constatée), entrées orphelines sans fichier
+  physique, références distantes/sans chemin, contenus techniques exclus ;
+- filtres par source : Fichiers physiques (tous), Indexés dans la base Kobo
+  (reconnus Nickel), Fichiers non indexés (intégration Nickel non constatée),
+  Entrées sans fichier physique (orphelines), Références distantes / sans
+  fichier local, Contenus techniques (exclus) ;
+- onglet **Diagnostic** : rapport texte comparant les trois sources et
+  exportable en `.txt`.
 
 ## 4. Comparaison et préparation des transferts
 

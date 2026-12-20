@@ -68,11 +68,11 @@
         <StackPanel>
             <TextBlock Text="Gestion de la liseuse Kobo" FontSize="20" FontWeight="Bold"/>
             <TextBlock TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,6,0,0"
-                       Text="Identification de la liseuse, catalogue physique, comparaison avec la bibliothèque locale, progression/signets/annotations/mots, préparation des transferts et sauvegardes vérifiées. Aucune écriture n'est effectuée sur la liseuse (DeviceWritesAllowed = false)."/>
+                       Text="Identification de la liseuse, catalogue physique réel, comparaison avec la bibliothèque locale, progression/signets/annotations/mots, copie des nouveaux EPUB, préparation des transferts et sauvegardes vérifiées. Aucune écriture dans KoboReader.sqlite (DeviceWritesAllowed = false)."/>
             <Border Background="#2A2438" BorderBrush="#5A467A" BorderThickness="1" CornerRadius="6"
                     Padding="10,8" Margin="0,10,0,0">
                 <TextBlock x:Name="ReadOnlyNoticeText"
-                           Text="Synchronisation Kobo en lecture seule — les modifications et transferts vers la liseuse ne sont pas disponibles dans cette version."
+                           Text="Synchronisation Kobo en lecture seule pour la base : la copie de nouveaux EPUB est disponible ; aucune écriture dans KoboReader.sqlite — Nickel intègre les fichiers au prochain scan USB. L'intégration Nickel n'est jamais annoncée avant constat après reconnexion."
                            Foreground="#E5C07B" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap"/>
             </Border>
         </StackPanel>
@@ -125,7 +125,7 @@
                            Style="{StaticResource SectionTitle}" TextWrapping="Wrap"/>
                 <TextBlock x:Name="SyncSummaryText" Grid.Row="1" TextWrapping="Wrap" FontSize="11"
                            Foreground="{StaticResource MutedBrush}" Margin="0,6,0,0"
-                           Text="Lancez un « Diagnostic + import » puis choisissez une synchronisation : seuls les nouveaux livres (sans correspondance sur la liseuse) sont copiés. Les livres déjà présents ne sont jamais déplacés ni supprimés."/>
+                           Text="Lancez un « Diagnostic + import » puis choisissez une synchronisation : seuls les nouveaux livres (sans correspondance physique sur la liseuse) sont copiés. Les livres déjà présents ne sont jamais déplacés ni supprimés ; les références SQL obsolètes ou distantes ne bloquent aucun envoi."/>
                 <ProgressBar x:Name="SyncProgressBar" Grid.Row="2" Height="6" Maximum="100" Value="0"
                              Background="#202630" Foreground="#66C0F4" Margin="0,10,0,0"/>
                 <TextBlock x:Name="SyncResultText" Grid.Row="3" TextWrapping="Wrap" FontSize="11"
@@ -133,11 +133,11 @@
                 <StackPanel Grid.Column="1" Grid.RowSpan="4" Orientation="Horizontal" VerticalAlignment="Top" Margin="12,0,0,0">
                     <Button x:Name="SyncSelectionButton" Content="⇅  Synchroniser la sélection"
                             Background="#2B3543" Padding="12,7" Click="SyncSelectionButton_Click"
-                            ToolTip="Envoie uniquement les livres sélectionnés dans la bibliothèque principale qui n'ont pas de correspondance sur la liseuse (lecture seule, import Nickel au prochain scan USB)"/>
+                            ToolTip="Envoie uniquement les livres sélectionnés dans la bibliothèque principale qui n'ont pas de correspondance physique sur la liseuse (aucune écriture SQL, import Nickel au prochain scan USB)"/>
                     <Button x:Name="SyncAllButton" Content="⇅  Tout synchroniser" Background="#1A9FFF"
                             Foreground="White" FontWeight="SemiBold" Padding="12,7" Margin="8,0,0,0"
                             Click="SyncAllButton_Click"
-                            ToolTip="Prépare puis envoie tous les livres locaux sans correspondance sur la liseuse (lecture seule, jamais de déplacement ni suppression des livres déjà présents)"/>
+                            ToolTip="Prépare puis envoie tous les livres locaux sans correspondance physique sur la liseuse ; les références SQL obsolètes ou distantes ne bloquent aucun envoi (aucune écriture SQL, jamais de déplacement ni suppression des livres déjà présents)"/>
                 </StackPanel>
             </Grid>
         </Border>
@@ -191,16 +191,16 @@
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
                                 <TextBlock Text="FILTRE" Style="{StaticResource SectionTitle}"
                                            VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                <ComboBox x:Name="CatalogFilterCombo" Width="290" Height="30"
+                                <ComboBox x:Name="CatalogFilterCombo" Width="380" Height="30"
                                           VerticalContentAlignment="Center"
                                           Background="#202630" Foreground="{StaticResource TextBrush}"
                                           SelectionChanged="CatalogFilterCombo_SelectionChanged"
-                                          ToolTip="Filtrer les entrées du catalogue par statut de présence">
-                                    <ComboBoxItem Content="Tous les livres (hors technique)" IsSelected="True"/>
-                                    <ComboBoxItem Content="Présents physiquement"/>
-                                    <ComboBoxItem Content="Références sans fichier local"/>
-                                    <ComboBoxItem Content="Fichiers introuvables"/>
-                                    <ComboBoxItem Content="Indéterminés"/>
+                                          ToolTip="Filtrer le catalogue par source : fichiers physiques réels, base Kobo (Nickel), entrées orphelines ou références distantes">
+                                    <ComboBoxItem Content="Fichiers physiques (tous)" IsSelected="True"/>
+                                    <ComboBoxItem Content="Indexés dans la base Kobo (reconnus Nickel)"/>
+                                    <ComboBoxItem Content="Fichiers non indexés (intégration Nickel non constatée)"/>
+                                    <ComboBoxItem Content="Entrées sans fichier physique (orphelines)"/>
+                                    <ComboBoxItem Content="Références distantes / sans fichier local"/>
                                     <ComboBoxItem Content="Contenus techniques (exclus)"/>
                                 </ComboBox>
                             </StackPanel>
@@ -212,6 +212,33 @@
                         <ItemsControl x:Name="CatalogList" Margin="0,8,0,0"/>
                     </StackPanel>
                 </ScrollViewer>
+            </TabItem>
+
+            <!-- Rapport de diagnostic : comparaison fichiers physiques / base Kobo / Nickel -->
+            <TabItem Header="Diagnostic" Style="{StaticResource TabItemDark}">
+                <Grid Margin="14">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="DiagnosticSummaryText" TextWrapping="Wrap" FontSize="11"
+                               Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center"
+                               Text="Lancez « Diagnostic + import » pour générer le rapport lecture seule comparant fichiers physiques, base Kobo et reconnaissance Nickel."/>
+                    <Button x:Name="SaveDiagnosticButton" Grid.Column="1" Content="💾  Enregistrer le rapport…"
+                            Style="{StaticResource SmallButton}" Margin="12,0,0,0"
+                            Click="SaveDiagnosticButton_Click"
+                            ToolTip="Enregistrer le rapport texte de diagnostic sur le PC (lecture seule, aucune modification de la liseuse)"/>
+                    <TextBox x:Name="DiagnosticTextBox" Grid.Row="1" Grid.ColumnSpan="2"
+                             IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap"
+                             VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                             Background="#1B2029" Foreground="{StaticResource TextBrush}"
+                             BorderBrush="#252B35" BorderThickness="1" Padding="10"
+                             FontFamily="Consolas" FontSize="11" Margin="0,10,0,0" MinHeight="360"/>
+                </Grid>
             </TabItem>
 
             <!-- Comparaison -->
