@@ -75,8 +75,8 @@ public partial class MainWindow : Window
         {
             MessageBox.Show(
                 $"Impossible de charger la bibliothèque persistée :\n{ex.Message}\n\n" +
-                "Les livres de ce dossier ne seront pas affichés. " +
-                "Le fichier database se trouve dans le dossier de la bibliothèque (library.db).",
+                "Les livres ne seront pas affichés. Le fichier de base (library.db) se trouve " +
+                "dans le dossier de la bibliothèque.",
                 "Erreur de chargement", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
@@ -209,17 +209,26 @@ public partial class MainWindow : Window
     /// est supprimé en silence.</summary>
     private void RestoreWatchFolder()
     {
-        var saved = _library.Settings.Get(SettingsRepository.WatchFolder);
-        if (string.IsNullOrWhiteSpace(saved))
-            return;
-
-        if (!Directory.Exists(saved))
+        try
         {
-            _library.Settings.Delete(SettingsRepository.WatchFolder);
-            return;
-        }
+            var saved = _library.Settings.Get(SettingsRepository.WatchFolder);
+            if (string.IsNullOrWhiteSpace(saved))
+                return;
 
-        StartFolderWatch(saved);
+            if (!Directory.Exists(saved))
+            {
+                _library.Settings.Delete(SettingsRepository.WatchFolder);
+                return;
+            }
+
+            StartFolderWatch(saved);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+            or Microsoft.Data.Sqlite.SqliteException)
+        {
+            // Réglage illisible ou dossier inaccessible : l'application démarre
+            // sans surveillance, la bibliothèque locale reste utilisable.
+        }
     }
 
     private void StartFolderWatch(string folder)
@@ -238,11 +247,25 @@ public partial class MainWindow : Window
         _folderWatcher.ImportFailed += message => Dispatcher.BeginInvoke(() =>
             WatchStatusText.Text = $"Surveillance — échec d'import : {message}");
 
-        _folderWatcher.Start(folder);
-        _library.Settings.Set(SettingsRepository.WatchFolder, folder);
-        _autoImportCount = 0;
-        UpdateWatchStatus(folder);
-        StopWatchButton.Visibility = Visibility.Visible;
+        try
+        {
+            _folderWatcher.Start(folder);
+            _library.Settings.Set(SettingsRepository.WatchFolder, folder);
+            _autoImportCount = 0;
+            UpdateWatchStatus(folder);
+            StopWatchButton.Visibility = Visibility.Visible;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+            or Microsoft.Data.Sqlite.SqliteException or ArgumentException or InvalidOperationException)
+        {
+            _folderWatcher?.Dispose();
+            _folderWatcher = null;
+            WatchStatusText.Text = "";
+            StopWatchButton.Visibility = Visibility.Collapsed;
+            MessageBox.Show(this,
+                $"Impossible de surveiller le dossier :\n{folder}\n\n{ex.Message}",
+                "Surveillance impossible", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 
     private void UpdateWatchStatus(string folder)
@@ -259,7 +282,17 @@ public partial class MainWindow : Window
     {
         _folderWatcher?.Dispose();
         _folderWatcher = null;
-        _library.Settings.Delete(SettingsRepository.WatchFolder);
+        try
+        {
+            _library.Settings.Delete(SettingsRepository.WatchFolder);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+            or Microsoft.Data.Sqlite.SqliteException)
+        {
+            MessageBox.Show(this,
+                $"La surveillance est arrêtée, mais le réglage n'a pas pu être retiré :\n{ex.Message}",
+                "Paramètre non effacé", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
         _autoImportCount = 0;
         WatchStatusText.Text = "";
         StopWatchButton.Visibility = Visibility.Collapsed;
@@ -476,19 +509,19 @@ public partial class MainWindow : Window
                 if (!string.IsNullOrWhiteSpace(devices[0].SerialNumber))
                     identityBits.Add($"série {devices[0].SerialNumber}");
                 DeviceStatusHint.Text = devices.Count > 1
-                    ? $"{devices.Count} liseuses détectées."
+                    ? $"{devices.Count} liseuses détectées — lecture seule, transferts indisponibles."
                     : identityBits.Count > 0
-                        ? string.Join(" · ", identityBits) + " — synchronisation lecture seule."
-                        : "Prête pour la synchronisation (phase lecture seule).";
+                        ? string.Join(" · ", identityBits) + " — lecture seule, transferts indisponibles."
+                        : "Lecture seule — les modifications et transferts vers la liseuse ne sont pas disponibles dans cette version.";
             }
             else
             {
                 DeviceStatusTitle.Text = "LISEUSE KOBO";
                 DeviceStatusText.Text = "Non connectée";
-                DeviceStatusHint.Text = "Branchez votre liseuse pour synchroniser.";
+                DeviceStatusHint.Text = "Bibliothèque locale utilisable sans liseuse. Branchez la Kobo pour la consulter en lecture seule.";
             }
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // USB instable pendant l'énumération : on garde le dernier état affiché.
         }

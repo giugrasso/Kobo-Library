@@ -67,7 +67,13 @@
         <StackPanel>
             <TextBlock Text="Gestion de la liseuse Kobo" FontSize="20" FontWeight="Bold"/>
             <TextBlock TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,6,0,0"
-                       Text="PHASE LECTURE SEULE : identification de la liseuse, catalogue des livres, comparaison avec la bibliothèque locale, progression/signets/annotations/mots, préparation des transferts et sauvegardes vérifiées. Aucune écriture n'est effectuée sur la liseuse (DeviceWritesAllowed = false)."/>
+                       Text="Identification de la liseuse, catalogue physique, comparaison avec la bibliothèque locale, progression/signets/annotations/mots, préparation des transferts et sauvegardes vérifiées. Aucune écriture n'est effectuée sur la liseuse (DeviceWritesAllowed = false)."/>
+            <Border Background="#2A2438" BorderBrush="#5A467A" BorderThickness="1" CornerRadius="6"
+                    Padding="10,8" Margin="0,10,0,0">
+                <TextBlock x:Name="ReadOnlyNoticeText"
+                           Text="Synchronisation Kobo en lecture seule — les modifications et transferts vers la liseuse ne sont pas disponibles dans cette version."
+                           Foreground="#E5C07B" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap"/>
+            </Border>
         </StackPanel>
 
         <!-- Périphérique et actions -->
@@ -190,6 +196,15 @@
                                    Foreground="#E5C07B" FontSize="11" TextWrapping="Wrap"/>
                         <TextBlock x:Name="TransferSummaryText" Style="{StaticResource SectionTitle}" Margin="0,12,0,0"
                                    Text="Aucun plan de préparation chargé."/>
+                        <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                            <Button x:Name="ExecuteTransferButton"
+                                    Content="⇄  Exécuter les transferts vers la liseuse (indisponible)"
+                                    IsEnabled="False" Background="#2B3543"
+                                    ToolTip="Synchronisation Kobo en lecture seule — les modifications et transferts vers la liseuse ne sont pas disponibles dans cette version."/>
+                            <TextBlock Text="Exécution désactivée dans cette version (lecture seule) : le plan ci-dessous sert uniquement à préparer et vérifier les écarts."
+                                       Foreground="{StaticResource MutedBrush}" FontSize="11"
+                                       TextWrapping="Wrap" VerticalAlignment="Center" Margin="12,0,0,0"/>
+                        </StackPanel>
                         <ItemsControl x:Name="TransferList" Margin="0,8,0,0"/>
                     </StackPanel>
                 </ScrollViewer>
@@ -205,7 +220,8 @@
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
                             <StackPanel>
-                                <TextBlock x:Name="BackupFolderText" Style="{StaticResource SectionTitle}"/>
+                                <TextBlock x:Name="BackupFolderText" Style="{StaticResource SectionTitle}"
+                                           TextWrapping="Wrap"/>
                                 <TextBlock Foreground="{StaticResource MutedBrush}" FontSize="11" TextWrapping="Wrap"
                                            Margin="0,4,0,0"
                                            Text="Les sauvegardes précédentes ne sont jamais écrasées. La vérification et le test de restauration travaillent sur une copie temporaire : l'original n'est jamais modifié."/>

@@ -1,6 +1,17 @@
-# KoboLibrary — prototype 0.1
+# KoboLibrary — version 1.0
 
 Application Windows WPF en .NET 10 (LTS). Interface sombre inspirée des bibliothèques de jeux vidéo.
+
+**Synchronisation Kobo en lecture seule — les modifications et transferts vers la liseuse ne sont pas disponibles dans cette version.**
+
+## Installation Windows (version 1.0)
+
+Publication autonome `win-x64` (Windows 10/11 64 bits, aucun runtime .NET à
+installer) : copier le dossier `artifacts\publish\KoboLibrary-1.0.0-win-x64`
+et lancer `KoboLibrary.exe`. Les données utilisateur (bibliothèque, `library.db`,
+couvertures, sauvegardes) restent dans `Documents\KoboLibrary`, jamais dans le
+dossier de l'application. Procédure détaillée, reconstruction de la
+publication et règles de mise à jour : `docs/installation-windows.md`.
 
 ## Prérequis
 - Windows 10/11
@@ -127,7 +138,11 @@ même niveau de confidentialité qu'une variable d'environnement Windows.
   « Enregistrer les notes ». Les notes existent aussi dans la fiche ouvrage
   (champ « Notes », migration SQLite v5).
 - **Gestion de la liseuse Kobo (phase lecture seule)** — bouton « 📱
-  Synchronisation Kobo… » de la sidebar. La liseuse branchée (lecteur contenant
+  Gestion de la liseuse Kobo… » de la sidebar. Un bandeau explicite indique :
+  « Synchronisation Kobo en lecture seule — les modifications et transferts
+  vers la liseuse ne sont pas disponibles dans cette version. » ; dans
+  l'onglet « Préparation transferts », le bouton « Exécuter les transferts
+  vers la liseuse » est visible mais désactivé avec explication. La liseuse branchée (lecteur contenant
   `.kobo\KoboReader.sqlite`) est identifiée sans ambiguïté : volume, système de
   fichiers, numéro de série et firmware lus dans `.kobo\version` (affichés
   dans la page, ou « inconnu » si absents — jamais inventés). La page est
@@ -198,7 +213,7 @@ même niveau de confidentialité qu'une variable d'environnement Windows.
   été validé sur une Kobo Clara BW (DbVersion 176) : 27 états de lecture
   importés, base de la liseuse vérifiée inchangée (SHA-256).
 
-## Limites de ce prototype
+## Limites connues de la version 1.0
 - Les auteurs et séries ne sont pas encore normalisés (texte brut en base),
   et les corrections de la fiche ne sont pas encore réécrites dans une copie
   de l'EPUB (ce sera fait à l'export/transfert).
@@ -252,6 +267,16 @@ même niveau de confidentialité qu'une variable d'environnement Windows.
   Règles, faits observés et ambiguïtés : `docs/kobo-classification-catalogue.md`.
 - La surveillance d'un dossier ne couvre que son premier niveau (sous-dossiers
   ignorés) ; tout EPUB qui y apparaît est importé, sans filtrage par nom.
+
+## Validation de la version 1.0
+
+- Publication autonome `win-x64` : `artifacts\publish\KoboLibrary-1.0.0-win-x64`
+  (404 fichiers, 142,3 Mo, sans runtime .NET requis sur le PC cible, sans PDB
+  ni données personnelles).
+- Build Release : 0 erreur, 0 avertissement ; **314/314 tests réussis** en
+  Release ; exécutable publié réellement lancé et testé avec la Kobo Clara BW
+  en lecture seule. Détail : `docs/release-1.0-validation.md` et
+  `docs/installation-windows.md`.
 
 ## Prochaines étapes
 1. ~~Brancher la liseuse et jouer la préparation du lot A~~ — **FAIT le

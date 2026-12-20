@@ -9,6 +9,16 @@ non testée sur une vraie Clara BW ne doit pas être présentée comme disponibl
 - Solution mono-projet applicatif : `KoboLibrary/KoboLibrary.csproj`,
   `net10.0-windows`, `WinExe`, `UseWPF`, nullable activé. Ne pas migrer vers
   WinUI/MAUI/Avalonia ou une app web sans demande explicite.
+- **Version 1.0.0** (`Version`/`ProductVersion=1.0.0`,
+  `AssemblyVersion`/`FileVersion=1.0.0.0`, `Product=KoboLibrary`, sans
+  révision Git dans `ProductVersion`). Publication autonome `win-x64`
+  (`SelfContained=true`, `PublishSingleFile=false`, sans PDB) via
+  `KoboLibrary/Properties/PublishProfiles/win-x64.pubxml` vers
+  `artifacts\publish\KoboLibrary-1.0.0-win-x64` (ignoré par Git via
+  `artifacts/`). Procédure :
+  `docs/installation-windows.md` ; validation de publication :
+  `docs/release-1.0-validation.md`. Aucune icône personnalisée n'existe dans
+  le projet (icône Windows par défaut).
 - Seul le SDK .NET 10 est installé sur ce poste (10.0.405) ; il compile la
   cible `net10.0-windows` sans problème (build vérifié, 0
   erreur/avertissement) et fournit le runtime Desktop 10 pour les tests.
@@ -561,3 +571,27 @@ réussis / 311** (0 échec, 0 ignoré, ~32 s), dont `KoboReplacementWriterTests`
 `KoboCatalogTests` (5), `KoboCatalogClassificationTests` (15). Aucune écriture
 sur la Kobo, aucune suppression d'entrée, aucun changement du writer ni des
 sauvegardes, aucun push.
+Étape 7 (préparation version 1.0, 20/12/2026) : message exact
+« Synchronisation Kobo en lecture seule — les modifications et transferts
+vers la liseuse ne sont pas disponibles dans cette version. » affiché dans un
+bandeau de la fenêtre Kobo et en infobulle du bouton latéral renommé
+« Gestion de la liseuse Kobo… » ; onglet « Préparation transferts » avec
+bouton « Exécuter les transferts vers la liseuse (indisponible) » toujours
+désactivé et explication ; `DeviceWritesAllowed` reste `false`, aucun writer
+câblé. Robustesse démarrage (surveillance de dossier et réglages protégés,
+`UnauthorizedAccessException` couverte à la détection). Métadonnées d'assembly
+1.0.0 + profil `win-x64.pubxml` + `docs/installation-windows.md` +
+`docs/release-1.0-validation.md`. Publication autonome validée :
+`artifacts\publish\KoboLibrary-1.0.0-win-x64` (404 fichiers, 142,3 Mo, sans
+PDB, sans Samples/base Kobo/sauvegarde/données personnelles), exécutable
+publié lancé réellement avec la Kobo en lecture seule (17 présents / 10
+références / 2 302 techniques, SHA `KoboReader.sqlite` inchangé
+`ce951234…67fbd`, `library.db` restauré SHA `b023915a…4ae`, sauvegardes
+intactes, aucun fichier créé dans le dossier publié). **Suite complète :
+314 tests réussis / 314** en Release (0 échec, 0 ignoré, ~33 s), dont
+`ReleaseReadinessTests` (3 : premier démarrage/redémarrage, données hors
+dossier de publication, détection sans liseuse). Le test physique « exécutable
+publié sans Kobo débranchée » n'a pas été réalisé (Kobo restée branchée) et
+n'est pas déclaré réussi. Sidecars `D:` : seules les dates de modification de
+`-wal` 0 o / `-shm` 32 768 o existants ont été rafraîchies par SQLite en
+lecture seule, tailles et SHA principal inchangés.

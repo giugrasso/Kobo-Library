@@ -16,7 +16,7 @@
         <StackPanel>
             <TextBlock Text="Rechercher des métadonnées" FontSize="20" FontWeight="Bold"/>
             <TextBlock TextWrapping="Wrap" FontSize="11" Foreground="{StaticResource MutedBrush}" Margin="0,5,0,0"
-                       Text="Google Books et Open Library (API officielles). Seul le titre ou l'ISBN est envoyé — jamais le fichier EPUB. La série et le tome ne sont pas fournis par ces services : ils sont conservés tels quels ou se corrigent à la main."/>
+                       Text="Google Books et Open Library (API officielles). Seul le titre, l'auteur ou l'ISBN est envoyé — jamais le fichier EPUB. La série et le tome sont rarement fournis (parfois par Google Books) : conservez-les ou corrigez-les à la main si besoin."/>
         </StackPanel>
 
         <Grid Grid.Row="1" Margin="0,16,0,0">

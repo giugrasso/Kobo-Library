@@ -47,7 +47,7 @@ internal static class MetadataJson
     public static HttpClient CreateHttp()
     {
         var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("KoboLibrary/0.1 (application de bureau personnelle)");
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("KoboLibrary/1.0 (application de bureau personnelle)");
         http.DefaultRequestHeaders.Accept.ParseAdd("application/json");
         return http;
     }

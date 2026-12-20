@@ -66,7 +66,7 @@ public sealed class CoverDownloader
         // Même client que les fournisseurs (User-Agent + délai 15 s) mais sans
         // l'en-tête Accept JSON : on attend une image.
         var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("KoboLibrary/0.1 (application de bureau personnelle)");
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("KoboLibrary/1.0 (application de bureau personnelle)");
         return http;
     }
 }

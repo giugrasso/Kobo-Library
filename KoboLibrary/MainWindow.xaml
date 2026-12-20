@@ -170,9 +170,9 @@
 
                     <TextBlock Text="LISEUSE" Foreground="{StaticResource MutedBrush}" FontSize="10"
                                FontWeight="Bold" Margin="12,14,0,10"/>
-                    <Button x:Name="KoboSyncButton" Content="📱   Synchronisation Kobo…" HorizontalContentAlignment="Left"
+                    <Button x:Name="KoboSyncButton" Content="📱   Gestion de la liseuse Kobo…" HorizontalContentAlignment="Left"
                             Background="Transparent" Margin="0,0,0,5" Click="KoboSyncButton_Click"
-                            ToolTip="Diagnostic lecture seule de la liseuse : schéma, progression, signets, annotations"/>
+                            ToolTip="Synchronisation Kobo en lecture seule — les modifications et transferts vers la liseuse ne sont pas disponibles dans cette version."/>
 
                     <TextBlock Text="PARAMÈTRES" Foreground="{StaticResource MutedBrush}" FontSize="10"
                                FontWeight="Bold" Margin="12,14,0,10"/>
@@ -327,7 +327,7 @@
 
             <Border Grid.Row="4" BorderBrush="#252B35" BorderThickness="0,1,0,0" Padding="0,13,0,0">
                 <DockPanel LastChildFill="True">
-                    <TextBlock Text="KOBO LIBRARY  ·  VERSION 0.1" Foreground="{StaticResource MutedBrush}"
+                    <TextBlock Text="KOBO LIBRARY  ·  VERSION 1.0" Foreground="{StaticResource MutedBrush}"
                                FontSize="10" DockPanel.Dock="Right" VerticalAlignment="Center"/>
                     <!-- État de la surveillance du dossier d'import automatique. -->
                     <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" Margin="16,0,16,0"
