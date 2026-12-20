@@ -221,8 +221,9 @@ public sealed class KoboSyncService
 
     /// <summary>Exécute l'ENVOI des nouveaux fichiers uniquement (copie sur le
     /// volume, aucune écriture dans KoboReader.sqlite ; Nickel importera au
-    /// prochain scan USB). Les entrées à réorganiser/ambiguës/conflictuelles ne
-    /// sont jamais exécutées. Journalise dans l'historique local.</summary>
+    /// prochain scan USB). Les entrées ambigües/probables/conflictuelles ne
+    /// sont jamais exécutées ; les livres déjà présents ne sont jamais déplacés.
+    /// Journalise dans l'historique local.</summary>
     public KoboFileSyncResult SynchronizeBooks(
         KoboPlacementPlan plan,
         KoboDeviceInfo device,
@@ -231,8 +232,9 @@ public sealed class KoboSyncService
         var startedAt = DateTime.UtcNow.ToString("O");
         var result = _fileSync.Synchronize(plan, device, progress);
         var details = $"Envoi de fichiers : {result.CopiedCount} copié(s), {result.FailedCount} échec(s) sur " +
-                      $"{plan.ExecutableCount} planifié(s). Nouveaux {plan.NewCount}, déjà présents {plan.AlreadyPresentCount}, " +
-                      $"à réorganiser (bloqués) {plan.ReorganizeCount}, ambigus {plan.AmbiguousCount}, " +
+                      $"{plan.ExecutableCount} planifié(s). Nouveaux {plan.NewCount}, " +
+                      $"déjà présents {plan.AlreadyPresentBinaryCount}, contenus identiques {plan.AlreadyPresentStructuralCount}, " +
+                      $"correspondances probables {plan.ProbableMatchCount}, ambigus {plan.AmbiguousCount}, " +
                       $"conflits {plan.ConflictCount}, impossibles {plan.ImpossibleCount}. " +
                       "Aucune écriture dans KoboReader.sqlite ; import Nickel au prochain scan USB.";
         _history.AddEntry(device.DisplayLabel, "envoi-fichiers",

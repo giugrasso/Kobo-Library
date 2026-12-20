@@ -146,16 +146,19 @@ même niveau de confidentialité qu'une variable d'environnement Windows.
   d'outils. La progression reste consultable sans liseuse ; la liseuse reste la
   source de référence (une valeur locale plus récente n'écrase jamais une
   valeur liseuse fiable).
-- **Synchronisation physique (lecture seule vis-à-vis de la base Kobo)** :
-  boutons « ⇅ Synchroniser la sélection » et « ⇅ Tout synchroniser » dans la
-  fenêtre Kobo. Seuls les **nouveaux** livres (aucune correspondance sur la
-  liseuse) sont copiés dans `KoboLibrary/Author/[Series/]Book/Book.epub` sur
-  le volume (idempotent, jamais d'écrasement, vérification SHA, EPUB validé) ;
-  Nickel les importera au prochain débranchement/rebranchement. **Aucune
-  écriture dans `KoboReader.sqlite`** ; la réorganisation des livres déjà
-  présents (hors arborescence `KoboLibrary`) et les correspondances ambiguës
-  sont **listées mais non exécutées** (elles exigeraient une écriture DB non
-  validée) — voir `docs/kobo-synchronisation.md`.
+- **Synchronisation des nouveaux livres (lecture seule vis-à-vis de la base
+  Kobo)** : boutons « ⇅ Synchroniser la sélection » et « ⇅ Tout synchroniser »
+  dans la fenêtre Kobo. Les livres **déjà présents restent à leur emplacement
+  actuel** (aucune réorganisation, aucun déplacement, aucune suppression) ; les
+  **nouveaux** livres sont copiés dans `KoboLibrary/Author/[Series/]Book/Book.epub`
+  (idempotent, jamais d'écrasement, vérification SHA, EPUB validé). La
+  reconnaissance des livres déjà présents utilise `EpubFingerprintService` :
+  SHA-256 binaire → « Déjà présent », empreinte structurelle complète (toutes
+  ressources, compression/dates/ordre ZIP ignorés) → « Déjà présent — contenu
+  identique », empreinte structurelle secondaire (exclusions documentées) ou
+  textuelle → « Correspondance probable », métadonnées seules → « Ambigu ».
+  Nickel importe les nouveaux fichiers à son prochain scan USB. **Aucune
+  écriture dans `KoboReader.sqlite`**. Détail : `docs/kobo-synchronisation.md`.
 - **Gestion de la liseuse Kobo (phase lecture seule)** — bouton « 📱
   Gestion de la liseuse Kobo… » de la sidebar. Un bandeau explicite indique :
   « Synchronisation Kobo en lecture seule — les modifications et transferts

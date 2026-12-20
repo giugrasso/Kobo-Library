@@ -571,6 +571,24 @@ réussis / 311** (0 échec, 0 ignoré, ~32 s), dont `KoboReplacementWriterTests`
 `KoboCatalogTests` (5), `KoboCatalogClassificationTests` (15). Aucune écriture
 sur la Kobo, aucune suppression d'entrée, aucun changement du writer ni des
 sauvegardes, aucun push.
+Étape 9 (finalisation : empreintes EPUB, abandon réorganisation) :
+`EpubFingerprintService` calcule SHA-256 binaire, empreinte structurelle
+complète (toutes ressources décompressées, chemins triés ; ignore ordre/dates/
+compression ZIP), empreinte structurelle secondaire (exclut uniquement
+`META-INF/calibre_bookmarks.txt` et `iTunesMetadata.plist` — jamais OPF/images
+en bloc) et empreinte textuelle XHTML normalisée. `KoboPlacement` applique
+l'ordre binaire → structurel complet → structurel secondaire → textuel →
+métadonnées (ambigu seulement), avec catégories `NewToSend` (« Nouveau »),
+`AlreadyPresentBinary` (« Déjà présent »), `AlreadyPresentStructural` (« Déjà
+présent — contenu identique »), `ProbableMatch` (« Correspondance probable »),
+`Ambiguous`, `Conflict`, `Impossible` ; plus de `Reorganize`. Les livres déjà
+présents ne sont jamais déplacés/supprimés ; les ambigus ne bloquent plus
+l'envoi des nouveaux ; destination occupée par un contenu différent = Conflit ;
+idempotence même avant scan Nickel. UI récapitulatif : Nouveaux / Déjà présents
+/ Contenus identiques / Correspondances probables / Ambigus / Conflits /
+Impossibles. Tests `EpubFingerprintTests` (8) + `KoboSyncFeatureTests`
+étendus. Documentation : `docs/kobo-synchronisation.md`. **Suite complète :
+333 tests réussis / 333**.
 Étape 8 (synchronisation physique + état de lecture, 20/12/2026) : état de
 lecture affiché dans la bibliothèque (barre + libellé « Non lu — 0 % » /
 « En cours — N % » / « Terminé — 100 % », filtres Non lus/En cours/Terminés,

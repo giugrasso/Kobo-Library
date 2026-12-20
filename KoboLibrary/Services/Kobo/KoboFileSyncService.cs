@@ -125,7 +125,7 @@ public sealed class KoboFileSyncService
             if (existingHash == sourceHash)
             {
                 progress?.Report(new KoboFileSyncProgress(index, total, book.Title, "déjà présent"));
-                return new KoboFileSyncItemResult(book, true, KoboPlacementKind.AlreadyPresent,
+                return new KoboFileSyncItemResult(book, true, KoboPlacementKind.AlreadyPresentBinary,
                     "Déjà présent (contenu identique) — aucune copie.", destination);
             }
             return new KoboFileSyncItemResult(book, false, KoboPlacementKind.Conflict,

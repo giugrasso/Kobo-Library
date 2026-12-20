@@ -41,10 +41,10 @@ public class KoboSyncFeatureTests : IDisposable
     };
 
     private static KoboCatalogBook Entry(string id, string title, string author,
-        KoboCatalogItemStatus status, string? isbn = null, string relative = "") => new(
+        KoboCatalogItemStatus status, string? isbn = null, string relative = "", string fullPath = "") => new(
         id, title, author, isbn, "", "", 0, 0, "", 0, 0,
         id.StartsWith("file://", StringComparison.OrdinalIgnoreCase),
-        "6", "", relative, "", status, KoboCatalogFormat.Kepub, "", null, "");
+        "6", "", relative, fullPath, status, KoboCatalogFormat.Kepub, "", null, "");
 
     private static KoboDeviceInfo Device(string root) => new(root, "KOBO-test", Path.Combine(root, ".kobo", "KoboReader.sqlite"));
 
@@ -114,36 +114,89 @@ public class KoboSyncFeatureTests : IDisposable
             KoboPlacement.BuildRelativePath(sansSerie));
     }
 
-    [Fact]
-    public void KoboPlacement_ClasseLesLivres()
+    private (Book Local, string SourcePath) WriteLocalEpub(string name, byte[] bytes, string author = "Auteur",
+        string? title = null, long id = 1, string? koboContentId = null)
     {
-        var device = Device("D:");
-        var presentHorsArbo = Entry("file:///mnt/onboard/Auteur/Livre.kepub.epub", "Livre", "Auteur",
-            KoboCatalogItemStatus.PresentOnDevice, relative: "Auteur\\Livre.kepub.epub");
-        var presentRange = Entry("file:///mnt/onboard/KoboLibrary/Auteur/Livre/Livre.kepub.epub", "Livre rangé", "Auteur",
-            KoboCatalogItemStatus.PresentOnDevice, relative: "KoboLibrary\\Auteur\\Livre rangé\\Livre rangé.kepub.epub");
-        var reference = Entry("guid-reference", "Référence", "Auteur", KoboCatalogItemStatus.RemoteOrNotDownloaded);
+        var path = Path.Combine(_root, name);
+        File.WriteAllBytes(path, bytes);
+        var book = Local(title ?? Path.GetFileNameWithoutExtension(name), author, fileName: name, id: id, koboContentId: koboContentId);
+        book.FilePath = path;
+        return (book, path);
+    }
 
-        var liéRéorganiser = Local("Livre", "Auteur", fileName: "livre.epub", id: 1, koboContentId: presentHorsArbo.ContentId);
-        var liéRangé = Local("Livre rangé", "Auteur", fileName: "r.epub", id: 2, koboContentId: presentRange.ContentId);
-        var liéRéférence = Local("Référence", "Auteur", fileName: "ref.epub", id: 3, koboContentId: reference.ContentId);
-        var nouveau = Local("Tout nouveau", "Nouvel auteur", fileName: "nouveau.epub", id: 4);
+    private (KoboCatalogBook Entry, string Path) WriteDeviceEpub(KoboDeviceInfo device, string id, string rel,
+        byte[] bytes, string title = "Livre Kobo", string author = "Auteur")
+    {
+        var full = Path.Combine(KoboPlacement.DeviceRoot(device), rel);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        File.WriteAllBytes(full, bytes);
+        var entry = Entry(id, title, author, KoboCatalogItemStatus.PresentOnDevice, relative: rel, fullPath: full);
+        return (entry, full);
+    }
 
+    [Fact]
+    public void KoboPlacement_ReconnaitParEmpreintesBinaireStructurelleTextuelleEtAmbigue()
+    {
+        var device = MakeDevice();
+
+        // 1) SHA binaire identique malgré un titre Kobo différent.
+        var sameBytes = EpubBuilder.BuildBook("Livre binaire", "uid-bin");
+        var (binLocal, _) = WriteLocalEpub("bin.epub", sameBytes, title: "Titre local différent", id: 1);
+        var (binEntry, _) = WriteDeviceEpub(device, "file:///mnt/onboard/A/Livre binaire.kepub.epub",
+            "A/Livre binaire.kepub.epub", sameBytes, title: "Titre Kobo totalement différent");
+
+        // 2) Contenu identique avec compression ZIP différente (structurel complet).
+        var optimal = EpubFingerprintTests.BuildEpub(title: "Livre structurel", level: System.IO.Compression.CompressionLevel.Optimal);
+        var stored = EpubFingerprintTests.BuildEpub(title: "Livre structurel", level: System.IO.Compression.CompressionLevel.NoCompression);
+        Assert.NotEqual(LibraryService.ComputeSha256(WriteLocalEpub("tmp-o.epub", optimal).SourcePath),
+            LibraryService.ComputeSha256(WriteLocalEpub("tmp-s.epub", stored).SourcePath));
+        var (structLocal, _) = WriteLocalEpub("struct.epub", optimal, title: "Livre structurel", id: 2);
+        var (structEntry, _) = WriteDeviceEpub(device, "file:///mnt/onboard/B/structurel.kepub.epub",
+            "B/structurel.kepub.epub", stored, title: "Titre Kobo autre");
+
+        // 3) OPF différent, chapitre identique → empreinte textuelle identique (probable).
+        var opfLocal = EpubFingerprintTests.BuildEpub(title: "Titre local", chapterText: "Même chapitre.");
+        var opfDevice = EpubFingerprintTests.BuildEpub(title: "Titre Kobo", chapterText: "Même chapitre.");
+        var (textLocal, _) = WriteLocalEpub("text.epub", opfLocal, title: "Titre local", id: 3);
+        var (textEntry, _) = WriteDeviceEpub(device, "file:///mnt/onboard/C/texte.kepub.epub",
+            "C/texte.kepub.epub", opfDevice, title: "Titre Kobo");
+
+        // 4) Plusieurs exemplaires identiques → ambigu.
+        var multiBytes = EpubBuilder.BuildBook("Livre multiple", "uid-multi");
+        var (multiLocal, _) = WriteLocalEpub("multi.epub", multiBytes, title: "Livre multiple", id: 4);
+        var (multiEntry1, _) = WriteDeviceEpub(device, "file:///mnt/onboard/D/M1.kepub.epub",
+            "D/M1.kepub.epub", multiBytes, title: "Exemplaire 1");
+        var (multiEntry2, _) = WriteDeviceEpub(device, "file:///mnt/onboard/D/M2.kepub.epub",
+            "D/M2.kepub.epub", multiBytes, title: "Exemplaire 2");
+
+        // 5) Métadonnées seules sans empreinte concordante → ambigu (jamais fusion auto).
+        var (metaLocal, _) = WriteLocalEpub("meta.epub", EpubBuilder.BuildBook("Livre métadonnées", "uid-meta"),
+            title: "Livre métadonnées", author: "Auteur Meta", id: 5);
+        var metaDeviceBytes = EpubFingerprintTests.BuildEpub(title: "Livre métadonnées", chapterText: "Contenu totalement autre");
+        var (metaEntry, _) = WriteDeviceEpub(device, "file:///mnt/onboard/E/meta.kepub.epub",
+            "E/meta.kepub.epub", metaDeviceBytes, title: "Livre métadonnées", author: "Auteur Meta");
+
+        // 6) Aucun candidat → nouveau.
+        var (newLocal, _) = WriteLocalEpub("nouveau.epub", EpubBuilder.BuildBook("Livre tout nouveau", "uid-new"),
+            title: "Livre tout nouveau", author: "Auteur Neuf", id: 6);
+
+        var catalog = new[] { binEntry, structEntry, textEntry, multiEntry1, multiEntry2, metaEntry };
         var plan = KoboPlacement.Build(
-            [liéRéorganiser, liéRangé, liéRéférence, nouveau],
-            [presentHorsArbo, presentRange, reference], device);
+            [binLocal, structLocal, textLocal, multiLocal, metaLocal, newLocal], catalog, device);
 
+        Assert.Equal(KoboPlacementKind.AlreadyPresentBinary, plan.Entries.Single(e => e.Book.Id == 1).Kind);
+        Assert.Equal(KoboPlacementKind.AlreadyPresentStructural, plan.Entries.Single(e => e.Book.Id == 2).Kind);
+        Assert.Equal(KoboPlacementKind.ProbableMatch, plan.Entries.Single(e => e.Book.Id == 3).Kind);
+        Assert.Equal(KoboPlacementKind.Ambiguous, plan.Entries.Single(e => e.Book.Id == 4).Kind);
+        Assert.Equal(KoboPlacementKind.Ambiguous, plan.Entries.Single(e => e.Book.Id == 5).Kind);
+        Assert.Equal(KoboPlacementKind.NewToSend, plan.Entries.Single(e => e.Book.Id == 6).Kind);
         Assert.Equal(1, plan.NewCount);
-        Assert.Equal(1, plan.AlreadyPresentCount);
-        Assert.Equal(1, plan.ReorganizeCount);
-        Assert.Equal(1, plan.AmbiguousCount);
+        Assert.Equal(1, plan.AlreadyPresentBinaryCount);
+        Assert.Equal(1, plan.AlreadyPresentStructuralCount);
+        Assert.Equal(1, plan.ProbableMatchCount);
+        Assert.Equal(2, plan.AmbiguousCount);
         Assert.Equal(0, plan.ConflictCount);
-
-        Assert.Equal(KoboPlacementKind.Reorganize, plan.Entries.Single(e => e.Book.Id == 1).Kind);
-        Assert.Equal(KoboPlacementKind.AlreadyPresent, plan.Entries.Single(e => e.Book.Id == 2).Kind);
-        Assert.Equal(KoboPlacementKind.Ambiguous, plan.Entries.Single(e => e.Book.Id == 3).Kind);
-        Assert.Equal(KoboPlacementKind.NewToSend, plan.Entries.Single(e => e.Book.Id == 4).Kind);
-        Assert.True(plan.Entries.Single(e => e.Book.Id == 4).Executable);
+        Assert.True(plan.Entries.Single(e => e.Book.Id == 6).Executable);
         Assert.False(plan.Entries.Single(e => e.Book.Id == 1).Executable);
     }
 
@@ -189,11 +242,70 @@ public class KoboSyncFeatureTests : IDisposable
         Assert.True(File.Exists(dest));
         Assert.Equal(LibraryService.ComputeSha256(book.FilePath), LibraryService.ComputeSha256(dest!));
 
-        // Idempotence : une seconde exécution ne recopie pas.
-        var second = service.Synchronize(plan, device);
+        // Idempotence : une seconde exécution (plan reconstruit) ne recopie pas.
+        var replanned = KoboPlacement.Build([book], [], device);
+        Assert.Equal(0, replanned.NewCount);
+        Assert.Equal(1, replanned.AlreadyPresentCount);
+        var second = service.Synchronize(replanned, device);
         Assert.Equal(0, second.CopiedCount);
         Assert.Equal(0, second.FailedCount);
         Assert.Single(Directory.GetFiles(Path.GetDirectoryName(dest)!, "*.epub"));
+    }
+
+    [Fact]
+    public void SynchronisationPartielle_CopieLesNouveauxMalgréAmbigusEtIdempotence()
+    {
+        var device = MakeDevice();
+        // Un livre ambigu : deux exemplaires identiques déjà présents.
+        var ambiguousBytes = EpubBuilder.BuildBook("Livre ambigu", "uid-amb");
+        var (ambiguousBook, _) = WriteLocalEpub("ambigu.epub", ambiguousBytes, title: "Livre ambigu", id: 1);
+        var (amb1, _) = WriteDeviceEpub(device, "file:///mnt/onboard/X/A1.kepub.epub", "X/A1.kepub.epub", ambiguousBytes, "Copie 1");
+        var (amb2, _) = WriteDeviceEpub(device, "file:///mnt/onboard/X/A2.kepub.epub", "X/A2.kepub.epub", ambiguousBytes, "Copie 2");
+        // Un nouveau livre sans candidat.
+        var (newBook, _) = WriteLocalEpub("nouveau-partiel.epub", EpubBuilder.BuildBook("Nouveau partiel", "uid-part"),
+            title: "Nouveau partiel", author: "Auteur Partiel", id: 2);
+
+        var plan = KoboPlacement.Build([ambiguousBook, newBook], [amb1, amb2], device);
+        Assert.Equal(1, plan.AmbiguousCount);
+        Assert.Equal(1, plan.NewCount);
+
+        var service = new KoboFileSyncService(new KoboConnectionManager());
+        var first = service.Synchronize(plan, device);
+        Assert.Equal(1, first.CopiedCount);
+        Assert.Equal(0, first.FailedCount);
+
+        // Le livre ambigu n'a pas été copié ; le nouveau l'a été.
+        var destNew = Path.Combine(KoboPlacement.DeviceRoot(device), plan.Entries.Single(e => e.Book.Id == 2).TargetRelativePath);
+        Assert.True(File.Exists(destNew));
+        var destAmb = Path.Combine(KoboPlacement.DeviceRoot(device), plan.Entries.Single(e => e.Book.Id == 1).TargetRelativePath);
+        Assert.False(File.Exists(destAmb));
+
+        // Deuxième passe : plus aucun nouveau, aucune recopie.
+        var replanned = KoboPlacement.Build([ambiguousBook, newBook], [amb1, amb2], device);
+        Assert.Equal(0, replanned.NewCount);
+        Assert.Equal(1, replanned.AlreadyPresentCount);
+        Assert.Equal(1, replanned.AmbiguousCount);
+        var second = service.Synchronize(replanned, device);
+        Assert.Equal(0, second.CopiedCount);
+        Assert.Equal(0, second.FailedCount);
+    }
+
+    [Fact]
+    public void KoboPlacement_CollisionDestinationExistanteEstUnConflit()
+    {
+        var device = MakeDevice();
+        var (book, _) = MakeValidBook("Livre destination", "Auteur");
+        var plan0 = KoboPlacement.Build([book], [], device);
+        var dest = Path.Combine(KoboPlacement.DeviceRoot(device), plan0.Entries.Single().TargetRelativePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+        File.WriteAllBytes(dest, EpubBuilder.BuildBook("Contenu différent", "uid-other"));
+
+        var plan = KoboPlacement.Build([book], [], device);
+
+        var entry = Assert.Single(plan.Entries);
+        Assert.Equal(KoboPlacementKind.Conflict, entry.Kind);
+        Assert.Equal(1, plan.ConflictCount);
+        Assert.Equal(0, plan.ExecutableCount);
     }
 
     [Fact]
@@ -224,11 +336,13 @@ public class KoboSyncFeatureTests : IDisposable
         book.FilePath = source;
         var plan = KoboPlacement.Build([book], [], device);
 
+        Assert.Equal(1, plan.ImpossibleCount);
+        Assert.Equal(0, plan.NewCount);
+        Assert.Equal(0, plan.ExecutableCount);
         var result = new KoboFileSyncService(new KoboConnectionManager()).Synchronize(plan, device);
 
         Assert.Equal(0, result.CopiedCount);
-        Assert.Equal(1, result.FailedCount);
-        Assert.Contains("EPUB invalide", result.Items.Single().Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(result.Items);
         Assert.False(File.Exists(Path.Combine(KoboPlacement.DeviceRoot(device), plan.Entries.Single().TargetRelativePath)));
     }
 

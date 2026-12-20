@@ -281,10 +281,11 @@ public partial class KoboSyncWindow : Window
         var plan = BuildPlan(_library.Books.GetAll());
         SyncSummaryText.Text =
             $"Sélection : {_selectedBooks.Count} livre(s) · Plan global — nouveaux {plan.NewCount} · " +
-            $"déjà présents {plan.AlreadyPresentCount} · à réorganiser (bloqués) {plan.ReorganizeCount} · " +
-            $"ambigus {plan.AmbiguousCount} · conflits {plan.ConflictCount} · impossibles {plan.ImpossibleCount}. " +
-            "Seuls les « nouveaux » sont copiés ; les livres déjà présents ne sont jamais déplacés ni supprimés " +
-            "(réorganisation bloquée : elle exigerait une écriture dans KoboReader.sqlite).";
+            $"déjà présents {plan.AlreadyPresentBinaryCount} · contenus identiques {plan.AlreadyPresentStructuralCount} · " +
+            $"correspondances probables {plan.ProbableMatchCount} · ambigus {plan.AmbiguousCount} · " +
+            $"conflits {plan.ConflictCount} · impossibles {plan.ImpossibleCount}. " +
+            "Seuls les « nouveaux » sont copiés ; les livres déjà présents restent à leur emplacement actuel " +
+            "(aucun déplacement, aucune suppression, aucune écriture dans KoboReader.sqlite).";
     }
 
     private async void SyncSelectionButton_Click(object sender, RoutedEventArgs e)
@@ -333,20 +334,21 @@ public partial class KoboSyncWindow : Window
 
         var recap =
             $"Récapitulatif — {books.Count} livre(s) :\n" +
-            $"  Nouveaux à envoyer : {plan.NewCount}\n" +
-            $"  Déjà présents (rangés) : {plan.AlreadyPresentCount}\n" +
-            $"  À réorganiser (bloqués, non exécutés) : {plan.ReorganizeCount}\n" +
-            $"  Ambigus (intervention manuelle) : {plan.AmbiguousCount}\n" +
+            $"  Nouveaux livres : {plan.NewCount}\n" +
+            $"  Déjà présents : {plan.AlreadyPresentBinaryCount}\n" +
+            $"  Contenus identiques : {plan.AlreadyPresentStructuralCount}\n" +
+            $"  Correspondances probables : {plan.ProbableMatchCount}\n" +
+            $"  Ambigus : {plan.AmbiguousCount}\n" +
             $"  Conflits : {plan.ConflictCount}\n" +
             $"  Impossibles : {plan.ImpossibleCount}\n\n" +
-            "Seuls les « nouveaux » sont copiés dans KoboLibrary. Aucune écriture dans " +
+            "Seuls les nouveaux livres non ambigus sont copiés dans KoboLibrary. Aucune écriture dans " +
             "KoboReader.sqlite : Nickel importera les fichiers au prochain débranchement/rebranchement. " +
-            "Les livres déjà présents ne sont ni déplacés ni supprimés.";
+            "Les livres déjà présents restent à leur emplacement actuel — aucun déplacement ni suppression.";
 
         if (plan.NewCount == 0)
         {
             SyncSummaryText.Text = recap;
-            MessageBox.Show(this, recap + "\n\nAucun fichier à copier dans cette version (voir les catégories bloquées).",
+            MessageBox.Show(this, recap + "\n\nAucun nouveau fichier à copier.",
                 "Synchronisation", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
