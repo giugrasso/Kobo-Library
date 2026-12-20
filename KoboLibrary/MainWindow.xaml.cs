@@ -70,6 +70,7 @@ public partial class MainWindow : Window
         {
             foreach (var book in _library.Books.GetAll())
                 _books.Add(book);
+            ApplyReadingStates();
         }
         catch (Exception ex)
         {
@@ -78,6 +79,42 @@ public partial class MainWindow : Window
                 "Les livres ne seront pas affichés. Le fichier de base (library.db) se trouve " +
                 "dans le dossier de la bibliothèque.",
                 "Erreur de chargement", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    /// <summary>Reporte sur les ouvrages l'état de lecture importé de la
+    /// liseuse (table KoboReadingState), en associant par ContentID Kobo puis
+    /// par identifiant local. Aucune écriture, aucune donnée inventée.</summary>
+    private void ApplyReadingStates()
+    {
+        try
+        {
+            var states = new KoboSyncRepository(new LibraryDatabase(_library.DatabasePath)).GetReadingStates();
+            foreach (var book in _books)
+            {
+                var state = states.FirstOrDefault(s =>
+                    (!string.IsNullOrEmpty(book.KoboContentId) && s.ContentId == book.KoboContentId)
+                    || s.BookId == book.Id);
+                if (state is null)
+                {
+                    book.ReadingPercentRead = -1;
+                    book.ReadingReadStatus = 0;
+                    book.ReadingDateLastRead = "";
+                    book.ReadingTimeSpentReading = 0;
+                    book.ReadingLastTimeStartedReading = "";
+                    continue;
+                }
+                book.ReadingPercentRead = state.PercentRead;
+                book.ReadingReadStatus = state.ReadStatus;
+                book.ReadingDateLastRead = state.DateLastRead;
+                book.ReadingTimeSpentReading = state.TimeSpentReading;
+                book.ReadingLastTimeStartedReading = state.LastTimeStartedReading;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+            or Microsoft.Data.Sqlite.SqliteException)
+        {
+            // États de lecture indisponibles : les livres restent affichés sans progression.
         }
     }
 
@@ -473,7 +510,7 @@ public partial class MainWindow : Window
     /// (badges ⟳ Kobo, liens établis) et le panneau d'état de la liseuse.</summary>
     private void KoboSyncButton_Click(object sender, RoutedEventArgs e)
     {
-        var window = new KoboSyncWindow(_library) { Owner = this };
+        var window = new KoboSyncWindow(_library, _selectedBooks.ToList()) { Owner = this };
         window.SyncCompleted += ReloadBooksFromLibrary;
         window.ShowDialog();
         ReloadBooksFromLibrary();
@@ -489,6 +526,7 @@ public partial class MainWindow : Window
         _books.Clear();
         foreach (var book in _library.Books.GetAll())
             _books.Add(book);
+        ApplyReadingStates();
         RefreshView();
     }
 
@@ -571,6 +609,12 @@ public partial class MainWindow : Window
         RefreshView();
     }
 
+    private void ReadFilterCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!IsInitialized) return;
+        RefreshView();
+    }
+
     // Les boutons de la sidebar pilotent regroupement, tri et filtre Favoris.
     private void AllBooksNavButton_Click(object sender, RoutedEventArgs e)
     {
@@ -641,9 +685,11 @@ public partial class MainWindow : Window
         var search = SearchBox?.Text?.Trim();
         var sort = ParseSort((SortCombo?.SelectedItem as ComboBoxItem)?.Content?.ToString());
         var grouping = ParseGrouping((GroupCombo?.SelectedItem as ComboBoxItem)?.Content?.ToString());
+        var readFilter = ParseReadFilter((ReadFilterCombo?.SelectedItem as ComboBoxItem)?.Content?.ToString());
 
         var source = _favoritesOnly ? _books.Where(b => b.IsFavorite) : _books;
-        var groups = BookQuery.Group(BookQuery.Sort(BookQuery.Filter(source, search), sort), grouping);
+        var byReading = BookQuery.FilterByReading(source, readFilter);
+        var groups = BookQuery.Group(BookQuery.Sort(BookQuery.Filter(byReading, search), sort), grouping);
 
         GroupsItems.ItemsSource = groups;
         var visibleCount = groups.Sum(g => g.Books.Count);
@@ -672,7 +718,16 @@ public partial class MainWindow : Window
     {
         "Auteur (A-Z)" => BookSort.Author,
         "Récemment ajouté" => BookSort.RecentlyAdded,
+        "État de lecture" => BookSort.ReadingStatus,
         _ => BookSort.Title
+    };
+
+    private static BookReadFilter ParseReadFilter(string? text) => text switch
+    {
+        "Non lus" => BookReadFilter.Unread,
+        "En cours" => BookReadFilter.InProgress,
+        "Terminés" => BookReadFilter.Finished,
+        _ => BookReadFilter.All
     };
 
     /// <summary>Mappe le texte affiché vers le regroupement (même couplage XAML que ParseSort).</summary>
@@ -815,6 +870,8 @@ public partial class MainWindow : Window
         PreviewTitleText.Text = book.IsFavorite ? $"★ {book.Title}" : book.Title;
         PreviewAuthorText.Text = DashIfEmpty(book.Author);
         PreviewSeriesText.Text = string.IsNullOrEmpty(book.SeriesLabel) ? "—" : book.SeriesLabel;
+        PreviewReadingStatusText.Text = book.ReadingStatusLabel;
+        PreviewReadingDetailText.Text = FormatReadingDetail(book);
         PreviewPublisherText.Text = DashIfEmpty(book.Publisher);
         PreviewDateText.Text = DashIfEmpty(book.PublishedDate);
         PreviewLanguageText.Text = DashIfEmpty(book.Language);
@@ -856,6 +913,33 @@ public partial class MainWindow : Window
 
     private static string DashIfEmpty(string? value) =>
         string.IsNullOrWhiteSpace(value) ? "—" : value;
+
+    /// <summary>Détail de lecture affiché dans l'aperçu : dernière lecture et
+    /// temps total de lecture lorsqu'ils sont connus — jamais inventés.</summary>
+    private static string FormatReadingDetail(Book book)
+    {
+        if (!book.HasReadingData)
+            return "Aucune progression importée de la liseuse.";
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(book.ReadingDateLastRead))
+        {
+            parts.Add(DateTime.TryParse(book.ReadingDateLastRead, null,
+                    System.Globalization.DateTimeStyles.RoundtripKind, out var when)
+                ? $"Dernière lecture : {when.ToLocalTime():dd/MM/yyyy HH:mm}"
+                : $"Dernière lecture : {book.ReadingDateLastRead}");
+        }
+        if (book.ReadingTimeSpentReading > 0)
+            parts.Add($"Temps de lecture : {FormatDuration(book.ReadingTimeSpentReading)}");
+        return parts.Count > 0 ? string.Join(" · ", parts) : "Progression : " + book.ReadingProgressText;
+    }
+
+    private static string FormatDuration(int totalSeconds)
+    {
+        var duration = TimeSpan.FromSeconds(totalSeconds);
+        return duration.TotalHours >= 1
+            ? $"{(int)duration.TotalHours} h {duration.Minutes} min"
+            : $"{duration.Minutes} min";
+    }
 
     private void SavePreviewNotesButton_Click(object sender, RoutedEventArgs e)
     {

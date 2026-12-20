@@ -137,6 +137,25 @@ même niveau de confidentialité qu'une variable d'environnement Windows.
   métadonnées, résumé et **notes personnelles** éditables avec bouton
   « Enregistrer les notes ». Les notes existent aussi dans la fiche ouvrage
   (champ « Notes », migration SQLite v5).
+- **État de lecture importé de la Kobo** (table locale `KoboReadingState`,
+  actualisée à chaque diagnostic) : barre de progression et libellé sur chaque
+  vignette — « Non lu — 0 % », « En cours — N % », « Terminé — 100 % » (une
+  progression nulle avec date/temps/statut est affichée « En cours — 0 % ») ;
+  date de dernière lecture et temps total de lecture dans l'aperçu ; **filtres
+  Non lus / En cours / Terminés** et **tri par état de lecture** dans la barre
+  d'outils. La progression reste consultable sans liseuse ; la liseuse reste la
+  source de référence (une valeur locale plus récente n'écrase jamais une
+  valeur liseuse fiable).
+- **Synchronisation physique (lecture seule vis-à-vis de la base Kobo)** :
+  boutons « ⇅ Synchroniser la sélection » et « ⇅ Tout synchroniser » dans la
+  fenêtre Kobo. Seuls les **nouveaux** livres (aucune correspondance sur la
+  liseuse) sont copiés dans `KoboLibrary/Author/[Series/]Book/Book.epub` sur
+  le volume (idempotent, jamais d'écrasement, vérification SHA, EPUB validé) ;
+  Nickel les importera au prochain débranchement/rebranchement. **Aucune
+  écriture dans `KoboReader.sqlite`** ; la réorganisation des livres déjà
+  présents (hors arborescence `KoboLibrary`) et les correspondances ambiguës
+  sont **listées mais non exécutées** (elles exigeraient une écriture DB non
+  validée) — voir `docs/kobo-synchronisation.md`.
 - **Gestion de la liseuse Kobo (phase lecture seule)** — bouton « 📱
   Gestion de la liseuse Kobo… » de la sidebar. Un bandeau explicite indique :
   « Synchronisation Kobo en lecture seule — les modifications et transferts

@@ -44,6 +44,7 @@ public sealed class KoboSyncService
     private readonly KoboSyncHistoryService _history;
     private readonly Services.LibraryService _library;
     private readonly KoboCatalogService _catalog;
+    private readonly KoboFileSyncService _fileSync;
 
     public KoboSyncService(
         KoboDeviceDetector detector,
@@ -66,6 +67,7 @@ public sealed class KoboSyncService
         _history = history;
         _library = library;
         _catalog = new KoboCatalogService(connections);
+        _fileSync = new KoboFileSyncService(connections);
     }
 
     /// <summary>Inventaire des liseuses branchées.</summary>
@@ -208,6 +210,35 @@ public sealed class KoboSyncService
 
     /// <summary>Liste des sauvegardes PC existantes (lecture seule du dossier).</summary>
     public IReadOnlyList<KoboBackupEntry> GetBackups() => _backupService.ListBackups();
+
+    /// <summary>Construit le plan de placement physique (aucune écriture) à
+    /// partir des livres locaux et du catalogue classifié de la liseuse.</summary>
+    public KoboPlacementPlan BuildSyncPlan(
+        IReadOnlyList<Book> localBooks,
+        KoboCatalogReadResult? catalog,
+        KoboDeviceInfo device)
+        => KoboPlacement.Build(localBooks, catalog?.Books ?? [], device);
+
+    /// <summary>Exécute l'ENVOI des nouveaux fichiers uniquement (copie sur le
+    /// volume, aucune écriture dans KoboReader.sqlite ; Nickel importera au
+    /// prochain scan USB). Les entrées à réorganiser/ambiguës/conflictuelles ne
+    /// sont jamais exécutées. Journalise dans l'historique local.</summary>
+    public KoboFileSyncResult SynchronizeBooks(
+        KoboPlacementPlan plan,
+        KoboDeviceInfo device,
+        IProgress<KoboFileSyncProgress>? progress = null)
+    {
+        var startedAt = DateTime.UtcNow.ToString("O");
+        var result = _fileSync.Synchronize(plan, device, progress);
+        var details = $"Envoi de fichiers : {result.CopiedCount} copié(s), {result.FailedCount} échec(s) sur " +
+                      $"{plan.ExecutableCount} planifié(s). Nouveaux {plan.NewCount}, déjà présents {plan.AlreadyPresentCount}, " +
+                      $"à réorganiser (bloqués) {plan.ReorganizeCount}, ambigus {plan.AmbiguousCount}, " +
+                      $"conflits {plan.ConflictCount}, impossibles {plan.ImpossibleCount}. " +
+                      "Aucune écriture dans KoboReader.sqlite ; import Nickel au prochain scan USB.";
+        _history.AddEntry(device.DisplayLabel, "envoi-fichiers",
+            result.FailedCount == 0 ? "success" : "error", startedAt, DateTime.UtcNow.ToString("O"), details);
+        return result;
+    }
 
     /// <summary>Vérifie une sauvegarde existante (manifeste, SHA-256, intégrité
     /// sur copie temporaire) sans modifier l'original ; journalise le résultat.</summary>

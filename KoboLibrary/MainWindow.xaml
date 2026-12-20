@@ -70,6 +70,14 @@
                                FontSize="11" Margin="2,4,2,0" TextTrimming="CharacterEllipsis"/>
                     <TextBlock Text="{Binding SeriesLabel}" Foreground="#66C0F4" FontSize="10"
                                Margin="2,5,2,0" TextTrimming="CharacterEllipsis"/>
+                    <!-- État de lecture importé de la liseuse : barre de progression
+                         + libellé textuel (jamais inventé). -->
+                    <ProgressBar Height="4" Maximum="100" Value="{Binding ReadingProgressValue, Mode=OneWay}"
+                                 Background="#202630" Foreground="#66C0F4" Margin="2,6,2,0"
+                                 Visibility="{Binding HasReadingData, Converter={StaticResource BoolToVisibility}}"/>
+                    <TextBlock Text="{Binding ReadingStatusLabel}" FontSize="10" Foreground="#8FD2FA"
+                               Margin="2,3,2,0" TextTrimming="CharacterEllipsis"
+                               ToolTip="{Binding ReadingStatusLabel}"/>
                     <!-- Indices d'état : affichés seulement quand le livre a été
                          enrichi depuis un fournisseur (pas par l'import brut). -->
                     <WrapPanel Margin="2,7,2,0">
@@ -228,7 +236,8 @@
             <Grid Grid.Row="1" Margin="0,28,0,20">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="200"/>
+                    <ColumnDefinition Width="190"/>
+                    <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
@@ -241,19 +250,28 @@
                          Background="#202630" Foreground="{StaticResource TextBrush}" BorderThickness="0"
                          VerticalContentAlignment="Center" TextChanged="SearchBox_TextChanged"
                          ToolTip="Rechercher un titre, auteur, série, ISBN, éditeur, langue ou note"/>
-                <ComboBox x:Name="GroupCombo" Grid.Column="2" Width="170" Height="36" Margin="10,0,0,0"
+                <ComboBox x:Name="ReadFilterCombo" Grid.Column="2" Width="150" Height="36" Margin="10,0,0,0"
+                          Background="#202630" Foreground="{StaticResource TextBrush}" SelectionChanged="ReadFilterCombo_SelectionChanged"
+                          ToolTip="Filtrer par état de lecture importé de la liseuse">
+                    <ComboBoxItem Content="Tous les états" IsSelected="True"/>
+                    <ComboBoxItem Content="Non lus"/>
+                    <ComboBoxItem Content="En cours"/>
+                    <ComboBoxItem Content="Terminés"/>
+                </ComboBox>
+                <ComboBox x:Name="GroupCombo" Grid.Column="3" Width="160" Height="36" Margin="10,0,0,0"
                           Background="#202630" Foreground="{StaticResource TextBrush}" SelectionChanged="GroupCombo_SelectionChanged"
                           ToolTip="Regrouper la grille par auteur ou par série">
                     <ComboBoxItem Content="Sans groupement" IsSelected="True"/>
                     <ComboBoxItem Content="Par auteur"/>
                     <ComboBoxItem Content="Par série"/>
                 </ComboBox>
-                <ComboBox x:Name="SortCombo" Grid.Column="3" Width="145" Height="36" Margin="10,0,0,0"
+                <ComboBox x:Name="SortCombo" Grid.Column="4" Width="155" Height="36" Margin="10,0,0,0"
                           Background="#202630" Foreground="{StaticResource TextBrush}" SelectionChanged="SortCombo_SelectionChanged"
                           ToolTip="Trier la collection">
                     <ComboBoxItem Content="Titre (A-Z)" IsSelected="True"/>
                     <ComboBoxItem Content="Auteur (A-Z)"/>
                     <ComboBoxItem Content="Récemment ajouté"/>
+                    <ComboBoxItem Content="État de lecture"/>
                 </ComboBox>
             </Grid>
 
@@ -393,6 +411,11 @@
                     <TextBlock Text="SÉRIE" FontSize="9" FontWeight="Bold" Margin="0,10,0,2"
                                Foreground="{StaticResource MutedBrush}"/>
                     <TextBlock x:Name="PreviewSeriesText" TextWrapping="Wrap"/>
+                    <TextBlock Text="LECTURE" FontSize="9" FontWeight="Bold" Margin="0,10,0,2"
+                               Foreground="{StaticResource MutedBrush}"/>
+                    <TextBlock x:Name="PreviewReadingStatusText" TextWrapping="Wrap" Foreground="#8FD2FA"/>
+                    <TextBlock x:Name="PreviewReadingDetailText" TextWrapping="Wrap" FontSize="11"
+                               Foreground="{StaticResource MutedBrush}"/>
                     <TextBlock Text="ÉDITEUR" FontSize="9" FontWeight="Bold" Margin="0,10,0,2"
                                Foreground="{StaticResource MutedBrush}"/>
                     <TextBlock x:Name="PreviewPublisherText" TextWrapping="Wrap"/>

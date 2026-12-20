@@ -571,6 +571,25 @@ réussis / 311** (0 échec, 0 ignoré, ~32 s), dont `KoboReplacementWriterTests`
 `KoboCatalogTests` (5), `KoboCatalogClassificationTests` (15). Aucune écriture
 sur la Kobo, aucune suppression d'entrée, aucun changement du writer ni des
 sauvegardes, aucun push.
+Étape 8 (synchronisation physique + état de lecture, 20/12/2026) : état de
+lecture affiché dans la bibliothèque (barre + libellé « Non lu — 0 % » /
+« En cours — N % » / « Terminé — 100 % », filtres Non lus/En cours/Terminés,
+tri par état, date de dernière lecture et temps total dans l'aperçu ; source =
+`KoboReadingState`, liseuse reste la référence, aucune donnée inventée) ;
+synchronisation physique `KoboPlacement` (chemin
+`KoboLibrary/Author/[Series/]Book/Book.epub`, sanitisation FAT32/Windows,
+catégories Nouveau/Déjà présent/À réorganiser/Ambigü/Conflit/Impossible,
+collisions) + `KoboFileSyncService` (copie des seuls nouveaux, idempotente,
+validation EPUB, SHA vérifié, jamais d'écrasement/suppression, arrêt sur
+déconnexion USB) intégrés à `KoboSyncService` (BuildSyncPlan/SynchronizeBooks,
+journal local) et à `KoboSyncWindow` (boutons « Synchroniser la sélection » /
+« Tout synchroniser », récapitulatif, barres de progression, résultat).
+**Aucune écriture dans `KoboReader.sqlite`** : import Nickel au prochain scan
+USB ; réorganisation des livres déjà présents et correspondances ambiguës
+listées mais non exécutées (écriture DB non validée). Documentation :
+`docs/kobo-synchronisation.md`. **Suite complète : 323 tests réussis / 323**
+(dont `KoboSyncFeatureTests` 9, `ReleaseReadinessTests` 3), `DeviceWritesAllowed`
+reste `false`, aucun writer appelé.
 Étape 7 (préparation version 1.0, 20/12/2026) : message exact
 « Synchronisation Kobo en lecture seule — les modifications et transferts
 vers la liseuse ne sont pas disponibles dans cette version. » affiché dans un
@@ -588,7 +607,7 @@ publié lancé réellement avec la Kobo en lecture seule (17 présents / 10
 références / 2 302 techniques, SHA `KoboReader.sqlite` inchangé
 `ce951234…67fbd`, `library.db` restauré SHA `b023915a…4ae`, sauvegardes
 intactes, aucun fichier créé dans le dossier publié). **Suite complète :
-314 tests réussis / 314** en Release (0 échec, 0 ignoré, ~33 s), dont
+323 tests réussis / 323** en Release (0 échec, 0 ignoré, ~33 s), dont
 `ReleaseReadinessTests` (3 : premier démarrage/redémarrage, données hors
 dossier de publication, détection sans liseuse). Le test physique « exécutable
 publié sans Kobo débranchée » n'a pas été réalisé (Kobo restée branchée) et

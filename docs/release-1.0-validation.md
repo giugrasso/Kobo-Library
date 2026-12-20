@@ -24,7 +24,7 @@ restaurées à l'identique après validation.
 |---|---|---|
 | 1 | `dotnet clean KoboLibrary.sln` | Réussi |
 | 2 | `dotnet build KoboLibrary.sln -c Release` | **Réussi — 0 erreur, 0 avertissement** |
-| 3 | `dotnet test KoboLibrary.Tests.csproj -c Release --no-build` | **314 tests réussis / 314**, 0 échec, 0 ignoré (~33 s) |
+| 3 | `dotnet test KoboLibrary.Tests.csproj -c Release --no-build` | **323 tests réussis / 323**, 0 échec, 0 ignoré (~33 s) |
 | 4 | `dotnet publish KoboLibrary/KoboLibrary.csproj -c Release -r win-x64 --self-contained true -p:PublishProfile=win-x64 -o artifacts/publish/KoboLibrary-1.0.0-win-x64` | **Réussi** |
 
 Nouveaux tests 1.0 (`ReleaseReadinessTests`, 3) :

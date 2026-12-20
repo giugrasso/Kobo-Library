@@ -27,7 +27,9 @@ public partial class KoboSyncWindow : Window
     private readonly List<KoboDeviceInfo> _devices = new();
     private readonly List<Button> _suggestionButtons = new();
     private readonly List<Button> _backupButtons = new();
+    private readonly IReadOnlyList<Book> _selectedBooks;
     private KoboCatalogReadResult? _lastCatalog;
+    private KoboDeviceInfo? _lastSyncedDevice;
     private bool _busy;
     private const int MaxTechnicalDisplay = 300;
 
@@ -35,10 +37,11 @@ public partial class KoboSyncWindow : Window
     /// bibliothèque (badges ⟳ Kobo, liens établis).</summary>
     public event Action? SyncCompleted;
 
-    public KoboSyncWindow(LibraryService library)
+    public KoboSyncWindow(LibraryService library, IReadOnlyList<Book>? selectedBooks = null)
     {
         InitializeComponent();
         _library = library;
+        _selectedBooks = selectedBooks ?? Array.Empty<Book>();
 
         var database = new LibraryDatabase(library.DatabasePath);
         var connections = new KoboConnectionManager();
@@ -113,6 +116,8 @@ public partial class KoboSyncWindow : Window
         RefreshDevicesButton.IsEnabled = !_busy;
         RefreshBackupsButton.IsEnabled = !_busy;
         DeviceCombo.IsEnabled = !_busy;
+        SyncSelectionButton.IsEnabled = !_busy && hasDevice && _selectedBooks.Count > 0;
+        SyncAllButton.IsEnabled = !_busy && hasDevice;
         foreach (var button in _suggestionButtons)
             button.IsEnabled = !_busy;
         foreach (var button in _backupButtons)
@@ -229,9 +234,11 @@ public partial class KoboSyncWindow : Window
 
         PopulateSuggestions(import, comparison);
         _lastCatalog = catalog;
+        _lastSyncedDevice = result.Device;
         RenderCatalog();
         PopulateComparison(comparison);
         PopulateTransfer(plan);
+        RefreshSyncSummary();
         UpdateActionStates();
     }
 
@@ -253,6 +260,127 @@ public partial class KoboSyncWindow : Window
     {
         if (!IsInitialized || _lastCatalog is null) return;
         RenderCatalog();
+    }
+
+    // ---- Synchronisation physique (envoi de fichiers, lecture seule) --------
+
+    private KoboPlacementPlan BuildPlan(IReadOnlyList<Book> books)
+    {
+        var device = (KoboDeviceInfo)DeviceCombo.SelectedItem;
+        return _sync.BuildSyncPlan(books, _lastCatalog, device);
+    }
+
+    private void RefreshSyncSummary()
+    {
+        if (DeviceCombo.SelectedItem is not KoboDeviceInfo device)
+        {
+            SyncSummaryText.Text =
+                $"Sélection : {_selectedBooks.Count} livre(s). Aucune liseuse détectée — synchronisation indisponible.";
+            return;
+        }
+        var plan = BuildPlan(_library.Books.GetAll());
+        SyncSummaryText.Text =
+            $"Sélection : {_selectedBooks.Count} livre(s) · Plan global — nouveaux {plan.NewCount} · " +
+            $"déjà présents {plan.AlreadyPresentCount} · à réorganiser (bloqués) {plan.ReorganizeCount} · " +
+            $"ambigus {plan.AmbiguousCount} · conflits {plan.ConflictCount} · impossibles {plan.ImpossibleCount}. " +
+            "Seuls les « nouveaux » sont copiés ; les livres déjà présents ne sont jamais déplacés ni supprimés " +
+            "(réorganisation bloquée : elle exigerait une écriture dans KoboReader.sqlite).";
+    }
+
+    private async void SyncSelectionButton_Click(object sender, RoutedEventArgs e)
+        => await RunFileSyncAsync(_selectedBooks.ToList());
+
+    private async void SyncAllButton_Click(object sender, RoutedEventArgs e)
+        => await RunFileSyncAsync(_library.Books.GetAll().ToList());
+
+    private async Task RunFileSyncAsync(List<Book> books)
+    {
+        if (DeviceCombo.SelectedItem is not KoboDeviceInfo device)
+        {
+            MessageBox.Show(this, "Aucune liseuse Kobo détectée.", "Liseuse introuvable",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        if (books.Count == 0)
+        {
+            MessageBox.Show(this, "Aucun livre à synchroniser.", "Synchronisation",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        // Rafraîchit le catalogue en lecture seule si nécessaire.
+        if (_lastCatalog is null || _lastSyncedDevice?.DatabasePath != device.DatabasePath)
+        {
+            SetBusy(true);
+            try
+            {
+                var refresh = await Task.Run(() => _sync.RunReadOnlySync(device));
+                if (refresh.Catalog is not null)
+                {
+                    _lastCatalog = refresh.Catalog;
+                    _lastSyncedDevice = refresh.Device;
+                }
+            }
+            finally
+            {
+                SetBusy(false);
+            }
+        }
+
+        var plan = BuildPlan(books);
+        SyncResultText.Text = "";
+        SyncProgressBar.Value = 0;
+
+        var recap =
+            $"Récapitulatif — {books.Count} livre(s) :\n" +
+            $"  Nouveaux à envoyer : {plan.NewCount}\n" +
+            $"  Déjà présents (rangés) : {plan.AlreadyPresentCount}\n" +
+            $"  À réorganiser (bloqués, non exécutés) : {plan.ReorganizeCount}\n" +
+            $"  Ambigus (intervention manuelle) : {plan.AmbiguousCount}\n" +
+            $"  Conflits : {plan.ConflictCount}\n" +
+            $"  Impossibles : {plan.ImpossibleCount}\n\n" +
+            "Seuls les « nouveaux » sont copiés dans KoboLibrary. Aucune écriture dans " +
+            "KoboReader.sqlite : Nickel importera les fichiers au prochain débranchement/rebranchement. " +
+            "Les livres déjà présents ne sont ni déplacés ni supprimés.";
+
+        if (plan.NewCount == 0)
+        {
+            SyncSummaryText.Text = recap;
+            MessageBox.Show(this, recap + "\n\nAucun fichier à copier dans cette version (voir les catégories bloquées).",
+                "Synchronisation", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var confirm = MessageBox.Show(this, recap + "\n\nContinuer ?",
+            "Confirmer la synchronisation", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
+        if (confirm != MessageBoxResult.Yes)
+            return;
+
+        SetBusy(true);
+        SyncProgressBar.Value = 0;
+        var progress = new Progress<KoboFileSyncProgress>(p =>
+        {
+            SyncProgressBar.Value = p.Total == 0 ? 0 : p.Index * 100.0 / p.Total;
+            SyncResultText.Text += $"{p.Index}/{p.Total} « {p.Title} » — {p.Status}\n";
+        });
+        try
+        {
+            var result = await Task.Run(() => _sync.SynchronizeBooks(plan, device, progress));
+            var summary = result.FailedCount == 0
+                ? $"Synchronisation terminée : {result.CopiedCount} fichier(s) copié(s), aucun échec."
+                : $"Synchronisation terminée avec {result.FailedCount} échec(s) sur {result.Items.Count} tentative(s).";
+            SyncResultText.Text += "\n" + summary + "\n";
+            foreach (var item in result.Items.Where(i => !i.Success))
+                SyncResultText.Text += $"  ✗ « {item.Book.Title} » : {item.Message}\n";
+            SyncSummaryText.Text = summary +
+                " Nickel importera les nouveaux fichiers au prochain débranchement/rebranchement (aucune écriture dans KoboReader.sqlite).";
+            RefreshHistory();
+            SyncCompleted?.Invoke();
+        }
+        finally
+        {
+            SetBusy(false);
+        }
     }
 
     private void PopulateSuggestions(KoboImportReport import, KoboLibraryComparison comparison)

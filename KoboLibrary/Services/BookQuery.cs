@@ -7,7 +7,17 @@ public enum BookSort
 {
     Title,
     Author,
-    RecentlyAdded
+    RecentlyAdded,
+    ReadingStatus
+}
+
+/// <summary>Filtre par état de lecture (source = table KoboReadingState).</summary>
+public enum BookReadFilter
+{
+    All,
+    Unread,
+    InProgress,
+    Finished
 }
 
 /// <summary>Regroupement proposé pour la grille.</summary>
@@ -55,7 +65,9 @@ public static class BookQuery
     private static bool Contains(string? value, string term) =>
         !string.IsNullOrEmpty(value) && value.Contains(term, StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Applique le tri choisi ; « Récemment ajouté » = du plus récent au plus ancien.</summary>
+    /// <summary>Applique le tri choisi ; « Récemment ajouté » = du plus récent au plus ancien.
+    /// « État de lecture » : en cours (progression décroissante) puis terminé,
+    /// puis non lus (par titre).</summary>
     public static IOrderedEnumerable<Book> Sort(IEnumerable<Book> books, BookSort sort)
     {
         ArgumentNullException.ThrowIfNull(books);
@@ -65,9 +77,33 @@ public static class BookQuery
                 .OrderBy(b => b.Author, StringComparer.CurrentCulture)
                 .ThenBy(b => b.Title, StringComparer.CurrentCulture),
             BookSort.RecentlyAdded => books.OrderByDescending(b => b.DateAdded),
+            BookSort.ReadingStatus => books
+                .OrderBy(b => ReadingRank(b))
+                .ThenByDescending(b => b.ReadingPercentRead)
+                .ThenBy(b => b.Title, StringComparer.CurrentCulture),
             _ => books.OrderBy(b => b.Title, StringComparer.CurrentCulture)
         };
     }
+
+    /// <summary>Conserve uniquement les livres de la catégorie d'état demandée.</summary>
+    public static IEnumerable<Book> FilterByReading(IEnumerable<Book> books, BookReadFilter filter)
+    {
+        ArgumentNullException.ThrowIfNull(books);
+        return filter switch
+        {
+            BookReadFilter.Unread => books.Where(b => b.ReadingStatusKind == "unread"),
+            BookReadFilter.InProgress => books.Where(b => b.ReadingStatusKind == "inprogress"),
+            BookReadFilter.Finished => books.Where(b => b.ReadingStatusKind == "finished"),
+            _ => books,
+        };
+    }
+
+    private static int ReadingRank(Book book) => book.ReadingStatusKind switch
+    {
+        "inprogress" => 0,
+        "finished" => 1,
+        _ => 2,
+    };
 
     /// <summary>
     /// Répartit les livres (déjà triés) en groupes. Les groupes sont triés
