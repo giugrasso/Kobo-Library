@@ -1,3 +1,4 @@
+using System.IO;
 using KoboLibrary.Services.Kobo;
 using Microsoft.Data.Sqlite;
 
@@ -42,6 +43,7 @@ public sealed class KoboDatabaseBuilder : IDisposable
             ("ContentID", "TEXT PRIMARY KEY"),
             ("ContentType", "TEXT"),
             ("MimeType", "TEXT"),
+            ("BookID", "TEXT"),
             ("Title", "TEXT"),
             ("Attribution", "TEXT"),
             ("Description", "TEXT"),
@@ -50,6 +52,9 @@ public sealed class KoboDatabaseBuilder : IDisposable
             ("SeriesNumber", "TEXT"),
             ("Publisher", "TEXT"),
             ("ImageId", "TEXT"),
+            ("DateCreated", "TEXT"),
+            ("IsDownloaded", "BIT"),
+            ("Accessibility", "INTEGER"),
             ("___PercentRead", "INTEGER"),
             ("ReadStatus", "INTEGER"),
             ("DateLastRead", "TEXT"),
@@ -141,7 +146,11 @@ public sealed class KoboDatabaseBuilder : IDisposable
         string chapterId = "",
         string imageId = "",
         string series = "",
-        string seriesNumber = "")
+        string seriesNumber = "",
+        bool? isDownloaded = null,
+        bool createLocalFile = true,
+        string mimeType = "application/x-kobo-epub+zip",
+        string dateCreated = "")
     {
         EnsureSchema();
         using var connection = OpenWrite();
@@ -152,6 +161,9 @@ public sealed class KoboDatabaseBuilder : IDisposable
             ("Title", "$title"),
             ("Attribution", "$author"),
             ("ISBN", "$isbn"),
+            ("MimeType", "$mimeType"),
+            ("IsDownloaded", "$isDownloaded"),
+            ("DateCreated", "$dateCreated"),
             ("___PercentRead", "$percent"),
             ("ReadStatus", "$status"),
             ("DateLastRead", "$lastRead"),
@@ -180,6 +192,10 @@ public sealed class KoboDatabaseBuilder : IDisposable
         command.Parameters.AddWithValue("$title", title);
         command.Parameters.AddWithValue("$author", author);
         command.Parameters.AddWithValue("$isbn", isbn);
+        command.Parameters.AddWithValue("$mimeType", mimeType);
+        command.Parameters.AddWithValue("$isDownloaded",
+            isDownloaded.HasValue ? (object)(isDownloaded.Value ? "true" : "false") : DBNull.Value);
+        command.Parameters.AddWithValue("$dateCreated", dateCreated);
         command.Parameters.AddWithValue("$percent", percentRead);
         command.Parameters.AddWithValue("$status", readStatus);
         command.Parameters.AddWithValue("$lastRead", dateLastRead);
@@ -189,6 +205,73 @@ public sealed class KoboDatabaseBuilder : IDisposable
         command.Parameters.AddWithValue("$image", imageId);
         command.Parameters.AddWithValue("$series", series);
         command.Parameters.AddWithValue("$seriesNumber", seriesNumber);
+        command.ExecuteNonQuery();
+
+        // Un ContentID file:///mnt/onboard/... désigne un fichier réel sur le
+        // volume : le builder crée un fichier factice non vide pour que la
+        // présence physique soit vérifiable (sauf createLocalFile=false pour
+        // simuler un fichier manquant).
+        if (createLocalFile &&
+            contentId.StartsWith(KoboCatalogClassifier.OnboardPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                var relative = contentId[KoboCatalogClassifier.OnboardPrefix.Length..]
+                    .Replace('/', Path.DirectorySeparatorChar)
+                    .Replace('\\', Path.DirectorySeparatorChar);
+                var full = Path.Combine(DeviceDirectory, relative);
+                var dir = Path.GetDirectoryName(full);
+                if (!string.IsNullOrEmpty(dir))
+                    Directory.CreateDirectory(dir);
+                File.WriteAllBytes(full, [0x50, 0x4B, 0x03, 0x04, 0x6B, 0x6F, 0x62, 0x6F]);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                or ArgumentException or NotSupportedException)
+            {
+                // Chemin volontairement invalide pour un test : classé Indéterminé.
+            }
+        }
+    }
+
+    /// <summary>Ajoute une entrée non-livre (chapitre ContentType=9, ressource
+    /// ContentType=899, ou autre type) dans content.</summary>
+    public void AddTechnicalEntry(
+        string contentId,
+        string contentType,
+        string title = "",
+        string bookId = "",
+        string mimeType = "application/xhtml+xml",
+        string isDownloaded = "1")
+    {
+        EnsureSchema();
+        using var connection = OpenWrite();
+        var optionals = new (string Column, string Parameter)[]
+        {
+            ("ContentType", "$contentType"),
+            ("Title", "$title"),
+            ("MimeType", "$mimeType"),
+            ("BookID", "$bookId"),
+            ("IsDownloaded", "$isDownloaded"),
+        };
+        var columns = new List<string> { "ContentID" };
+        var values = new List<string> { "$contentId" };
+        foreach (var (column, parameter) in optionals)
+        {
+            if (HasColumn(connection, "content", column))
+            {
+                columns.Add(column);
+                values.Add(parameter);
+            }
+        }
+        using var command = connection.CreateCommand();
+        command.CommandText =
+            $"INSERT INTO content ({string.Join(", ", columns)}) VALUES ({string.Join(", ", values)});";
+        command.Parameters.AddWithValue("$contentId", contentId);
+        command.Parameters.AddWithValue("$contentType", contentType);
+        command.Parameters.AddWithValue("$title", title);
+        command.Parameters.AddWithValue("$mimeType", mimeType);
+        command.Parameters.AddWithValue("$bookId", bookId);
+        command.Parameters.AddWithValue("$isDownloaded", isDownloaded);
         command.ExecuteNonQuery();
     }
 

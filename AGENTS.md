@@ -51,7 +51,7 @@ non testée sur une vraie Clara BW ne doit pas être présentée comme disponibl
   `KoboSyncWindow` (synchronisation Kobo, lecture seule) et
   `Converters/CoverPathToImageConverter.cs`. Ne pas inventer de couches
   absentes.
-- Module Kobo (`Services/Kobo/`, 23 fichiers) : `KoboDeviceDetector`
+- Module Kobo (`Services/Kobo/`, 24 fichiers) : `KoboDeviceDetector`
   (dossiers amovibles contenant `.kobo\KoboReader.sqlite`, + lecture de
   `.kobo\version` via `KoboDeviceIdentityParser` pur : numéro de série,
   firmware, build, système de fichiers ; `KoboDeviceInfo` porte ces champs
@@ -94,12 +94,28 @@ non testée sur une vraie Clara BW ne doit pas être présentée comme disponibl
   restauration des sauvegardes PC, association manuelle locale
   `LinkBookManually` qui refuse d'écraser un identifiant Kobo connu),
   `KoboCatalogService` (lecture seule défensive du catalogue liseuse :
-  titre/auteur/ISBN/série/tome/progression/dates/annotations),
+  titre/auteur/ISBN/série/tome/progression/dates/annotations + classification
+  explicite des entrées `ContentType=6` et lecture des contenus non-livres
+  `ContentType=9/899`/autres comme liste technique séparée),
+  `KoboCatalogClassifier` (règles PURES + sondage fichier :
+  `PresentOnDevice` seulement si `file:///mnt/onboard/...` résolu sous la
+  racine du volume, fichier existant, lisible, non vide, extension
+  `.epub`/`.kepub.epub`/`.kepub` ; sinon `FileMissing`, `ReferenceWithoutLocalFile`
+  sans chemin inventé, `RemoteOrNotDownloaded` si `IsDownloaded=false`
+  explicite sur entrée sans chemin, `Technical` pour CT=9/899, `Unknown`
+  (« Indéterminé ») pour chemin invalide/montage non résolu/extension
+  inconnue/fichier vide ou illisible/ContentType inconnu ; voir
+  `docs/kobo-classification-catalogue.md`),
   `KoboLibraryComparisonService` (comparaison PURE locaux ↔ liseuse :
-  associés, locaux seuls, liseuse seule, suggestions), `KoboTransferPlanner`
-  (plan de préparation en lecture seule, aucune écriture — n'efface jamais une
-  valeur liseuse avec une valeur locale vide), `KoboDeviceIdentityParser` +
-  `KoboVersionFile`,
+  `Matched` = fichier physiquement présent uniquement, `MatchedNonPhysical`,
+  `LocalOnly`, `DeviceOnly` physiques, `ReferenceOnly`, `UncertainDevice`,
+  `Suggestions` calculées uniquement sur les livres physiquement présents),
+  `KoboTransferPlanner` (plan de préparation en lecture seule, aucune
+  écriture — n'efface jamais une valeur liseuse avec une valeur locale vide ;
+  suspend tout transfert si une correspondance existe déjà sur un livre
+  présent (`KindExistingCandidate`) ou une entrée non physique
+  (`KindReferenceCandidate`), anti-doublon, un seul élément par livre local),
+  `KoboDeviceIdentityParser` + `KoboVersionFile`,
   `KoboReplacementWriter` (écriture des métadonnées par fichier de
   remplacement indépendant : identité **post-remplacement informative** —
   FAT32 la change au `File.Move` — tandis que taille/SHA-256/intégrité/
@@ -349,7 +365,27 @@ désactiver le nullable pour les faire disparaître.
   remettre `Foreground="#202630"` sur fond sombre). La page Kobo expose des
   onglets Vue d'ensemble / Catalogue liseuse / Comparaison / Préparation
   transferts / Sauvegardes PC / Historique ; elle ne fait jamais de SQL sur la
-  liseuse et n'expose aucun bouton d'écriture.
+  liseuse et n'expose aucun bouton d'écriture. L'onglet Catalogue liseuse
+  affiche le compteur principal « LIVRES SUR LA LISEUSE » = seuls les fichiers
+  locaux confirmés, des compteurs séparés (références sans fichier local,
+  fichiers introuvables, indéterminés, contenus techniques exclus) et des
+  filtres par statut ; les badges ne présentent jamais une référence comme un
+  livre installé.
+- Kobo — classification/catalogue : ne jamais déduire la présence physique de
+  la seule ligne `content` ni de la seule absence de `file://` ; ne jamais
+  inventer de chemin pour une entrée sans chemin ; ne jamais associer
+  automatiquement un EPUB local à une entrée `ReferenceWithoutLocalFile`,
+  `RemoteOrNotDownloaded`, `FileMissing` ou `Unknown` (l'auto-lien
+  `KoboReadingDataImporter` et les suggestions `KoboLibraryComparisonService`
+  ne portent que sur `PresentOnDevice`, mais les états de lecture/annotations
+  de toutes les entrées restent importés). `KoboSyncService.LinkBookManually`
+  refuse une entrée non physiquement présente. `KoboCatalogBook.Status` a une
+  valeur par défaut `PresentOnDevice` pour compatibilité des constructions de
+  tests ; l'application construit toujours le statut via
+  `KoboCatalogClassifier`. La copie `Samples/kobo/KoboReader.sqlite` sans
+  dossiers `Auteur/...` classe logiquement les 17 références `file://` en
+  `FileMissing` ; ne pas en déduire l'état réel du volume `D:` (non lu).
+  Voir `docs/kobo-classification-catalogue.md`.
 - Kobo — `KoboContentWriter.FailBatch` doit laisser une ligne d'audit même
   pour un échec survenant **avant** l'ouverture du lot (liseuse absente, base
   verrouillée, ouverture impossible) : il appelle `StartBatch` (idempotent,
@@ -483,3 +519,15 @@ incluant `KoboReplacementWriterTests` (24), `KoboBackupTests` (11),
 sauvegardes utilisateur consignée dans `docs/kobo-verification-sauvegardes.md`
 (aucune modification des originaux). `DeviceWritesAllowed` reste `false`,
 aucun remplacement/transfert réel effectué, aucun push.
+Étape 6 quinquies (classification catalogue Kobo, 20/12/2026) : distinction
+explicite livres physiquement présents (fichier local réellement sondé sur le
+volume) / références sans fichier local / contenus distants ou non téléchargés
+établies (`IsDownloaded=false`) / fichiers introuvables / contenus techniques
+(ContentType 9/899 exclus) / indéterminés ; compteur principal « Livres sur la
+liseuse » limité aux fichiers confirmés, filtres dans l'onglet Catalogue,
+comparaison et plan de transfert adaptés (aucune auto-association d'une
+référence, anti-doublon, transfert suspendu en cas de correspondance déjà
+présente). Documentation : `docs/kobo-classification-catalogue.md`. **Suite
+complète : 307 tests réussis / 307** (0 échec, 0 ignoré, ~32 s), dont
+`KoboCatalogClassificationTests` (12). Aucune écriture sur la Kobo, aucune
+suppression d'entrée, aucun changement du writer ni des sauvegardes.

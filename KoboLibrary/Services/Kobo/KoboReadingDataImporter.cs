@@ -39,7 +39,8 @@ public sealed class KoboReadingDataImporter
         KoboDeviceInfo device,
         KoboSchemaReport schema,
         KoboSyncRepository local,
-        IReadOnlyList<Book> localBooks)
+        IReadOnlyList<Book> localBooks,
+        IReadOnlyList<KoboCatalogBook>? catalog = null)
     {
         _connections.EnsureDevicePresent(device);
 
@@ -58,8 +59,19 @@ public sealed class KoboReadingDataImporter
         // La liseuse a-t-elle tenu jusqu'au bout de la lecture ?
         _connections.EnsureDevicePresent(device);
 
-        // Identification stable local ↔ liseuse (pur, testable).
+        // Identification stable local ↔ liseuse (pur, testable). Lorsqu'un
+        // catalogue classifié est fourni, seuls les livres dont le fichier
+        // PHYSIQUE est confirmé peuvent être associés automatiquement : une
+        // référence sans fichier local, un fichier introuvable ou une entrée
+        // indéterminée n'est JAMAIS associée automatiquement à un EPUB local.
+        // Les états de lecture/annotations de toutes les entrées restent
+        // importés (métadonnées et progression conservées).
+        HashSet<string>? presentContentIds = catalog?
+            .Where(b => b.Status == KoboCatalogItemStatus.PresentOnDevice)
+            .Select(b => b.ContentId)
+            .ToHashSet(StringComparer.Ordinal);
         var deviceBooks = deviceReadings
+            .Where(r => presentContentIds is null || presentContentIds.Contains(r.ContentId))
             .Select(r => new DeviceBook(r.ContentId, r.Title, r.Author, r.Isbn))
             .ToList();
         var (autoLinks, suggestions) = KoboBookMatcher.Match(localBooks, deviceBooks);

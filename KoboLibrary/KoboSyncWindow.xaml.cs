@@ -27,7 +27,9 @@ public partial class KoboSyncWindow : Window
     private readonly List<KoboDeviceInfo> _devices = new();
     private readonly List<Button> _suggestionButtons = new();
     private readonly List<Button> _backupButtons = new();
+    private KoboCatalogReadResult? _lastCatalog;
     private bool _busy;
+    private const int MaxTechnicalDisplay = 300;
 
     /// <summary>Le résultat de la dernière opération est à rafraîchir côté
     /// bibliothèque (badges ⟳ Kobo, liens établis).</summary>
@@ -189,7 +191,9 @@ public partial class KoboSyncWindow : Window
         var comparison = result.Comparison ?? new KoboLibraryComparison([], [], [], []);
         var plan = result.TransferPlan ?? new KoboTransferPlan(KoboTransferPlanner.DisclaimerText, []);
 
-        var hasIssues = import.Warnings.Count > 0 || result.Conflicts.Count > 0;
+        var hasIssues = import.Warnings.Count > 0 || result.Conflicts.Count > 0 ||
+                        catalog.ReferenceWithoutLocalFileCount > 0 || catalog.MissingFileCount > 0 ||
+                        catalog.UnknownBookCount > 0 || catalog.UnknownNonBookCount > 0;
         ResultText.Foreground = CreateBrush(hasIssues ? "#E5C07B" : "#82C99D");
         var text =
             $"Diagnostic réussi — {result.Device?.DisplayLabel}\n" +
@@ -197,9 +201,16 @@ public partial class KoboSyncWindow : Window
             $"intégrité {(schema.IntegrityOk ? "ok" : "EN ÉCHEC")}, journal {schema.JournalMode}\n" +
             $"Importés : {import.ReadingStates} état(s) de lecture, {import.Annotations} annotation(s), " +
             $"{import.Words} mot(s) du dictionnaire\n" +
-            $"Liens automatiques : {import.AutoLinks.Count}, suggestion(s) à vérifier : {import.Suggestions.Count}\n" +
-            $"Catalogue liseuse : {catalog.Books.Count} livre(s) — associés {comparison.Matched.Count}, " +
-            $"locaux seuls {comparison.LocalOnly.Count}, liseuse seule {comparison.DeviceOnly.Count}\n" +
+            $"Liens automatiques (livres physiquement présents uniquement) : {import.AutoLinks.Count}, " +
+            $"suggestion(s) à vérifier : {import.Suggestions.Count}\n" +
+            $"Catalogue liseuse — livres physiquement présents : {catalog.PresentCount} · " +
+            $"références sans fichier local : {catalog.ReferenceWithoutLocalFileCount} " +
+            $"(dont {catalog.RemoteOrNotDownloadedCount} indiquée(s) non téléchargée(s)) · " +
+            $"fichiers introuvables : {catalog.MissingFileCount} · indéterminés : {catalog.UnknownBookCount} · " +
+            $"contenus techniques exclus : {catalog.Technical.Count}\n" +
+            $"Comparaison : associés {comparison.Matched.Count}, liens non physiques {comparison.MatchedNonPhysicalList.Count}, " +
+            $"locaux seuls {comparison.LocalOnly.Count}, présents seuls {comparison.DeviceOnly.Count}, " +
+            $"références seules {comparison.ReferenceOnlyList.Count}, incertains {comparison.UncertainDeviceList.Count}\n" +
             $"Préparation des transferts : {plan.Items.Count} élément(s) (lecture seule, aucune exécution)\n" +
             "Écritures sur la liseuse : refusées (phase lecture seule, DeviceWritesAllowed = false).";
 
@@ -212,7 +223,8 @@ public partial class KoboSyncWindow : Window
         ShowMessage(text, hasIssues ? "#E5C07B" : "#82C99D");
 
         PopulateSuggestions(import);
-        PopulateCatalog(catalog);
+        _lastCatalog = catalog;
+        RenderCatalog();
         PopulateComparison(comparison);
         PopulateTransfer(plan);
         UpdateActionStates();
@@ -220,13 +232,22 @@ public partial class KoboSyncWindow : Window
 
     private void ClearCatalogAndComparison()
     {
+        _lastCatalog = null;
         CatalogList.Items.Clear();
         CatalogSummaryText.Text = "Aucun catalogue chargé.";
+        CatalogFilterNoteText.Text = "";
+        CatalogEmptyText.Visibility = Visibility.Collapsed;
         ComparisonList.Items.Clear();
         ComparisonSummaryText.Text = "Aucune comparaison chargée.";
         TransferList.Items.Clear();
         TransferSummaryText.Text = "Aucun plan de préparation chargé.";
         TransferDisclaimerText.Text = KoboTransferPlanner.DisclaimerText;
+    }
+
+    private void CatalogFilterCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!IsInitialized || _lastCatalog is null) return;
+        RenderCatalog();
     }
 
     private void PopulateSuggestions(KoboImportReport import)
@@ -323,28 +344,111 @@ public partial class KoboSyncWindow : Window
 
     // ---- Catalogue / comparaison / préparation --------------------------------
 
-    private void PopulateCatalog(KoboCatalogReadResult catalog)
+    private void RenderCatalog()
     {
         CatalogList.Items.Clear();
-        CatalogSummaryText.Text = catalog.Books.Count == 0
-            ? "Aucun livre trouvé sur la liseuse (table content vide ou inaccessible)."
-            : $"CATALOGUE DE LA LISEUSE — {catalog.Books.Count} LIVRE(S)";
-        foreach (var book in catalog.Books)
+        var catalog = _lastCatalog;
+        if (catalog is null)
+        {
+            CatalogSummaryText.Text = "Aucun catalogue chargé.";
+            CatalogFilterNoteText.Text = "";
+            CatalogEmptyText.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        CatalogSummaryText.Text =
+            $"LIVRES SUR LA LISEUSE : {catalog.PresentCount} (fichier local confirmé)  ·  " +
+            $"RÉFÉRENCES SANS FICHIER LOCAL : {catalog.ReferenceWithoutLocalFileCount}" +
+            (catalog.RemoteOrNotDownloadedCount > 0
+                ? $" (dont {catalog.RemoteOrNotDownloadedCount} indiquée(s) non téléchargée(s))"
+                : "") +
+            $"  ·  FICHIERS INTROUVABLES : {catalog.MissingFileCount}  ·  " +
+            $"INDÉTERMINÉS : {catalog.UnknownBookCount}  ·  " +
+            $"CONTENUS TECHNIQUES EXCLUS : {catalog.Technical.Count}";
+
+        var filter = CatalogFilterCombo?.SelectedIndex ?? 0;
+        if (filter == 5)
+        {
+            var all = catalog.Technical;
+            var shown = all.Take(MaxTechnicalDisplay).ToList();
+            CatalogFilterNoteText.Text =
+                $"Contenus techniques/internes : {all.Count} entrée(s) — exclus du catalogue utilisateur " +
+                $"({catalog.TechnicalCount} technique(s) ContentType 9/899, {catalog.UnknownNonBookCount} type(s) inconnu(s))." +
+                (all.Count > MaxTechnicalDisplay ? $" Affichage limité aux {MaxTechnicalDisplay} premières entrées." : "");
+            CatalogEmptyText.Text = "Aucun contenu technique dans cette base.";
+            CatalogEmptyText.Visibility = shown.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            foreach (var entry in shown)
+            {
+                var details = new List<string>();
+                if (!string.IsNullOrWhiteSpace(entry.Title)) details.Add(entry.Title);
+                details.Add($"ContentType={entry.ContentType}");
+                if (!string.IsNullOrWhiteSpace(entry.MimeType)) details.Add(entry.MimeType);
+                if (!string.IsNullOrWhiteSpace(entry.BookId)) details.Add($"BookID={entry.BookId}");
+                details.Add(entry.Detail);
+                details.Add(entry.ContentId);
+                CatalogList.Items.Add(CreateListCard(
+                    $"{StatusSymbol(entry.Status)} {KoboCatalogStatusText.ToFrench(entry.Status)}",
+                    string.Join(" · ", details),
+                    StatusColor(entry.Status)));
+            }
+            return;
+        }
+
+        IEnumerable<KoboCatalogBook> source = filter switch
+        {
+            1 => catalog.Books.Where(b => b.Status == KoboCatalogItemStatus.PresentOnDevice),
+            2 => catalog.Books.Where(b => b.Status is KoboCatalogItemStatus.ReferenceWithoutLocalFile
+                or KoboCatalogItemStatus.RemoteOrNotDownloaded),
+            3 => catalog.Books.Where(b => b.Status == KoboCatalogItemStatus.FileMissing),
+            4 => catalog.Books.Where(b => b.Status == KoboCatalogItemStatus.Unknown),
+            _ => catalog.Books,
+        };
+        var list = source.ToList();
+
+        CatalogFilterNoteText.Text = filter switch
+        {
+            1 => "Livres dont le fichier local référencé existe sur le volume, est lisible, non vide et au format EPUB/Kepub.",
+            2 => "Entrées de catalogue sans emplacement fichier local : jamais comptées comme livres installés, jamais associées automatiquement à un EPUB local. Leur progression/métadonnées sont conservées.",
+            3 => "Références file:// pointant vers un fichier absent du volume Kobo (ou introuvable à cet emplacement).",
+            4 => "Entrées dont le statut ne peut pas être déterminé (chemin invalide, montage non résolu, extension inconnue, fichier illisible/vide…).",
+            _ => "Toutes les entrées ContentType=6 (livres et références de catalogue). Les contenus techniques (ContentType=9/899) sont exclus et consultables via le filtre dédié.",
+        };
+        CatalogEmptyText.Text = filter switch
+        {
+            1 => "Aucun livre physiquement présent (fichier local confirmé) sur la liseuse.",
+            2 => "Aucune référence sans fichier local.",
+            3 => "Aucun fichier référencé introuvable.",
+            4 => "Aucune entrée indéterminée.",
+            _ => "Aucune entrée de livre dans la base de la liseuse.",
+        };
+        CatalogEmptyText.Visibility = list.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        foreach (var book in list)
         {
             var details = new List<string>();
+            details.Add($"[{book.StatusLabel}] {book.StatusDetail}");
+            if (!string.IsNullOrWhiteSpace(book.LocalRelativePath))
+                details.Add($"Fichier local : {book.LocalRelativePath}");
+            if (book.Status == KoboCatalogItemStatus.PresentOnDevice)
+                details.Add($"Format : {KoboCatalogStatusText.FormatLabel(book.Format)}");
+            if (book.IsDownloaded is not null)
+                details.Add($"IsDownloaded={(book.IsDownloaded.Value ? "true" : "false")}");
+            if (!string.IsNullOrWhiteSpace(book.MimeType)) details.Add(book.MimeType);
+            if (!string.IsNullOrWhiteSpace(book.DateCreated)) details.Add($"créé {book.DateCreated}");
             if (!string.IsNullOrWhiteSpace(book.Author)) details.Add(book.Author);
             if (!string.IsNullOrWhiteSpace(book.SeriesLabel)) details.Add(book.SeriesLabel);
             details.Add($"progression {book.PercentRead} %");
             details.Add(string.IsNullOrWhiteSpace(book.DateLastRead) ? "jamais lu" : $"dernière lecture {book.DateLastRead}");
             if (book.TimeSpentReading > 0) details.Add($"{book.TimeSpentReading} s de lecture");
             details.Add($"{book.AnnotationCount} annotation(s)");
-            details.Add(book.IsSideloaded ? "fichier sideloadé" : "bibliothèque Kobo");
+            details.Add($"ContentType={book.ContentType}");
             details.Add(book.ContentId);
 
             CatalogList.Items.Add(CreateListCard(
-                string.IsNullOrWhiteSpace(book.Title) ? "(sans titre)" : book.Title,
+                $"{StatusSymbol(book.Status)} {book.StatusLabel} — " +
+                (string.IsNullOrWhiteSpace(book.Title) ? "(sans titre)" : book.Title),
                 string.Join(" · ", details),
-                "#E7EAF0"));
+                StatusColor(book.Status)));
         }
     }
 
@@ -352,19 +456,23 @@ public partial class KoboSyncWindow : Window
     {
         ComparisonList.Items.Clear();
         ComparisonSummaryText.Text =
-            $"COMPARAISON — {comparison.Matched.Count} associé(s) · {comparison.LocalOnly.Count} local(aux) seul(s) · " +
-            $"{comparison.DeviceOnly.Count} présent(s) uniquement sur la liseuse · {comparison.Suggestions.Count} suggestion(s)";
+            $"COMPARAISON — {comparison.Matched.Count} associé(s) physiquement présent(s) · " +
+            $"{comparison.MatchedNonPhysicalList.Count} lien(s) vers entrée non physique · " +
+            $"{comparison.LocalOnly.Count} local(aux) seul(s) · {comparison.DeviceOnly.Count} présent(s) seul(s) · " +
+            $"{comparison.ReferenceOnlyList.Count} référence(s) seule(s) · " +
+            $"{comparison.UncertainDeviceList.Count} incertain(s) · {comparison.Suggestions.Count} suggestion(s)";
 
         if (comparison.Matched.Count > 0)
         {
-            ComparisonList.Items.Add(CreateSectionHeader($"ASSOCIÉS ({comparison.Matched.Count})"));
+            ComparisonList.Items.Add(CreateSectionHeader($"ASSOCIÉS À UN FICHIER PHYSIQUEMENT PRÉSENT ({comparison.Matched.Count})"));
             foreach (var match in comparison.Matched)
             {
                 var p = match.Device;
                 var extra = $"progression {p.PercentRead} %" +
                             (string.IsNullOrWhiteSpace(p.DateLastRead) ? "" : $" · lue le {p.DateLastRead}") +
                             (p.AnnotationCount > 0 ? $" · {p.AnnotationCount} annotation(s)" : "") +
-                            (string.IsNullOrWhiteSpace(p.SeriesLabel) ? "" : $" · {p.SeriesLabel}");
+                            (string.IsNullOrWhiteSpace(p.SeriesLabel) ? "" : $" · {p.SeriesLabel}") +
+                            (string.IsNullOrWhiteSpace(p.LocalRelativePath) ? "" : $" · {p.LocalRelativePath}");
                 ComparisonList.Items.Add(CreateListCard(
                     $"✓ {match.Local.Title}  ↔  {p.Title}",
                     extra,
@@ -372,14 +480,27 @@ public partial class KoboSyncWindow : Window
             }
         }
 
+        if (comparison.MatchedNonPhysicalList.Count > 0)
+        {
+            ComparisonList.Items.Add(CreateSectionHeader($"LIENS VERS ENTRÉES NON PHYSIQUES ({comparison.MatchedNonPhysicalList.Count}) — PAS DES EPUB INSTALLÉS"));
+            foreach (var match in comparison.MatchedNonPhysicalList)
+            {
+                var d = match.Device;
+                ComparisonList.Items.Add(CreateListCard(
+                    $"⚠ {match.Local.Title}  ↔  {d.Title}",
+                    $"{d.StatusLabel} — {d.StatusDetail} · {d.ContentId}",
+                    "#E5C07B"));
+            }
+        }
+
         if (comparison.LocalOnly.Count > 0)
         {
-            ComparisonList.Items.Add(CreateSectionHeader($"LOCAUX SANS CORRESPONDANCE ({comparison.LocalOnly.Count})"));
+            ComparisonList.Items.Add(CreateSectionHeader($"LOCAUX SANS CORRESPONDANCE LIÉE ({comparison.LocalOnly.Count})"));
             foreach (var localOnly in comparison.LocalOnly)
             {
                 var desc = localOnly.KnownLinkMissingOnDevice
                     ? $"Lien Kobo connu ({localOnly.Local.KoboContentId}) mais livre absent du catalogue actuel — lien conservé, à vérifier."
-                    : "Aucune correspondance trouvée sur la liseuse (livre à transférer ou association manuelle).";
+                    : "Aucune correspondance liée dans le catalogue actuel (le plan de préparation vérifie toute référence existante avant tout transfert).";
                 ComparisonList.Items.Add(CreateListCard(
                     $"○ {localOnly.Local.Title}",
                     desc,
@@ -389,17 +510,45 @@ public partial class KoboSyncWindow : Window
 
         if (comparison.DeviceOnly.Count > 0)
         {
-            ComparisonList.Items.Add(CreateSectionHeader($"PRÉSENTS UNIQUEMENT SUR LA LISEUSE ({comparison.DeviceOnly.Count})"));
+            ComparisonList.Items.Add(CreateSectionHeader($"PRÉSENTS PHYSIQUEMENT SUR LA LISEUSE, NON ASSOCIÉS ({comparison.DeviceOnly.Count})"));
             foreach (var device in comparison.DeviceOnly)
             {
                 var extra = $"{(string.IsNullOrWhiteSpace(device.Author) ? "auteur inconnu" : device.Author)} · progression {device.PercentRead} %" +
                             (string.IsNullOrWhiteSpace(device.DateLastRead) ? "" : $" · lue le {device.DateLastRead}") +
                             (device.AnnotationCount > 0 ? $" · {device.AnnotationCount} annotation(s)" : "") +
+                            (string.IsNullOrWhiteSpace(device.LocalRelativePath) ? "" : $" · {device.LocalRelativePath}") +
                             $" · {device.ContentId}";
                 ComparisonList.Items.Add(CreateListCard(
                     $"📱 {device.Title}",
                     extra,
                     "#8FD2FA"));
+            }
+        }
+
+        if (comparison.ReferenceOnlyList.Count > 0)
+        {
+            ComparisonList.Items.Add(CreateSectionHeader($"RÉFÉRENCES SANS FICHIER LOCAL ({comparison.ReferenceOnlyList.Count}) — NON INSTALLÉES"));
+            foreach (var device in comparison.ReferenceOnlyList)
+            {
+                var extra = $"{device.StatusLabel} — {device.StatusDetail}" +
+                            (device.IsDownloaded is not null ? $" · IsDownloaded={(device.IsDownloaded.Value ? "true" : "false")}" : "") +
+                            $" · {device.ContentId}";
+                ComparisonList.Items.Add(CreateListCard(
+                    $"◌ {device.Title}",
+                    extra,
+                    "#E5C07B"));
+            }
+        }
+
+        if (comparison.UncertainDeviceList.Count > 0)
+        {
+            ComparisonList.Items.Add(CreateSectionHeader($"FICHIERS INTROUVABLES OU INDÉTERMINÉS ({comparison.UncertainDeviceList.Count})"));
+            foreach (var device in comparison.UncertainDeviceList)
+            {
+                ComparisonList.Items.Add(CreateListCard(
+                    $"? {device.Title}",
+                    $"{device.StatusLabel} — {device.StatusDetail} · {device.ContentId}",
+                    "#929BAA"));
             }
         }
     }
@@ -420,6 +569,11 @@ public partial class KoboSyncWindow : Window
                 KoboTransferPlanner.KindLocalAbsent => "＋",
                 KoboTransferPlanner.KindLinkMissing => "⚠",
                 KoboTransferPlanner.KindDeviceOnly => "📱",
+                KoboTransferPlanner.KindExistingCandidate => "≈",
+                KoboTransferPlanner.KindReferenceCandidate => "◌",
+                KoboTransferPlanner.KindNonPhysicalLink => "⚠",
+                KoboTransferPlanner.KindDeviceReference => "◌",
+                KoboTransferPlanner.KindDeviceUncertain => "?",
                 _ => "•",
             };
             var color = item.Kind switch
@@ -427,6 +581,11 @@ public partial class KoboSyncWindow : Window
                 KoboTransferPlanner.KindMetadata => "#8FD2FA",
                 KoboTransferPlanner.KindLinkMissing => "#E5C07B",
                 KoboTransferPlanner.KindDeviceOnly => "#929BAA",
+                KoboTransferPlanner.KindExistingCandidate => "#8FD2FA",
+                KoboTransferPlanner.KindReferenceCandidate => "#E5C07B",
+                KoboTransferPlanner.KindNonPhysicalLink => "#E5C07B",
+                KoboTransferPlanner.KindDeviceReference => "#E5C07B",
+                KoboTransferPlanner.KindDeviceUncertain => "#929BAA",
                 _ => "#E7EAF0",
             };
             var detail = item.Details.Count > 0 ? string.Join(" · ", item.Details) : "";
@@ -657,6 +816,26 @@ public partial class KoboSyncWindow : Window
     }
 
     // ---- Helpers d'affichage --------------------------------------------------
+
+    private static string StatusSymbol(KoboCatalogItemStatus status) => status switch
+    {
+        KoboCatalogItemStatus.PresentOnDevice => "✓",
+        KoboCatalogItemStatus.ReferenceWithoutLocalFile => "◌",
+        KoboCatalogItemStatus.RemoteOrNotDownloaded => "○",
+        KoboCatalogItemStatus.FileMissing => "✗",
+        KoboCatalogItemStatus.Technical => "⚙",
+        _ => "?",
+    };
+
+    private static string StatusColor(KoboCatalogItemStatus status) => status switch
+    {
+        KoboCatalogItemStatus.PresentOnDevice => "#82C99D",
+        KoboCatalogItemStatus.ReferenceWithoutLocalFile => "#E5C07B",
+        KoboCatalogItemStatus.RemoteOrNotDownloaded => "#E5A45B",
+        KoboCatalogItemStatus.FileMissing => "#E58A8A",
+        KoboCatalogItemStatus.Technical => "#929BAA",
+        _ => "#8FD2FA",
+    };
 
     private static TextBlock CreateSectionHeader(string text) => new()
     {

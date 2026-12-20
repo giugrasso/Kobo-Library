@@ -134,11 +134,26 @@ même niveau de confidentialité qu'une variable d'environnement Windows.
   organisée en onglets : **Vue d'ensemble** (diagnostic, import, suggestions
   d'association avec bouton « Associer… » après confirmation — écriture locale
   uniquement), **Catalogue liseuse** (titres, auteurs, série/tome, progression,
-  dernière lecture, temps de lecture, nombre d'annotations, fichier sideloadé
-  ou bibliothèque Kobo), **Comparaison** (associés, locaux seuls, présents
-  uniquement sur la liseuse, liens connus devenus introuvables), **Préparation
-  transferts** (plan indicatif en lecture seule : différences de métadonnées,
-  livres absents, liens manquants — aucune écriture ni envoi exécuté),
+  dernière lecture, temps de lecture, nombre d'annotations, et surtout
+  **classification explicite** : « Présent sur la liseuse » uniquement si le
+  fichier `file:///mnt/onboard/...` existe réellement sur le volume, est
+  lisible, non vide et au format EPUB/Kepub ; « Référence sans fichier local »
+  / « Contenu distant ou non téléchargé » (seulement si `IsDownloaded=false`
+  est explicite dans la base) pour les entrées `ContentType=6` sans chemin
+  fichier — jamais comptées comme livres installés ni associées
+  automatiquement ; « Fichier introuvable » ; « Indéterminé » (chemin invalide,
+  montage non résolu, extension inconnue, fichier vide/illisible) ;
+  « Contenu technique » exclu du catalogue utilisateur pour les chapitres
+  `ContentType=9` et ressources `ContentType=899`. Le compteur principal
+  « Livres sur la liseuse » ne compte que les fichiers physiquement confirmés,
+  les autres catégories sont comptées séparément avec des filtres dédiés),
+  **Comparaison** (associés physiques, liens vers entrées non physiques,
+  locaux seuls, présents uniquement sur la liseuse, références seules,
+  incertains, suggestions limitées aux livres physiquement présents),
+  **Préparation transferts** (plan indicatif en lecture seule : différences de
+  métadonnées, livres absents, liens manquants, transferts suspendus si une
+  correspondance existe déjà — livre présent ou référence non physique — pour
+  éviter les doublons ; aucune écriture ni envoi exécuté),
   **Sauvegardes PC** (liste des sauvegardes, « Vérifier » et « Tester la
   restauration » sur copie temporaire) et **Historique**. Un avertissement
   rappelle que l'absence de sidecars/PID/verrou Windows ne prouve pas que
@@ -215,7 +230,13 @@ même niveau de confidentialité qu'une variable d'environnement Windows.
   verrou = indices seulement). La synchronisation ne couvre que la base
   `.kobo/KoboReader.sqlite` : ni les caches de couvertures, ni l'envoi réel de
   livres vers la liseuse (la « Préparation transferts » est un plan indicatif
-  en lecture seule).
+  en lecture seule). Classification du catalogue : l'absence de `file://`
+  n'est jamais interprétée comme une preuve de disponibilité cloud ; seule une
+  entrée sans chemin avec `IsDownloaded=false` explicite est signalée
+  « Contenu distant ou non téléchargé » (sans distinguer cloud/archivé/
+  supprimé) ; sur la copie `Samples/kobo/` sans les fichiers du volume, les
+  références `file://` apparaissent logiquement comme « Fichier introuvable ».
+  Règles, faits observés et ambiguïtés : `docs/kobo-classification-catalogue.md`.
 - La surveillance d'un dossier ne couvre que son premier niveau (sous-dossiers
   ignorés) ; tout EPUB qui y apparaît est importé, sans filtrage par nom.
 

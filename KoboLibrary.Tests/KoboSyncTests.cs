@@ -469,7 +469,7 @@ public class KoboSyncTests : IDisposable
     public void LienKoboConnuJamaisRelieConflitEnregistre()
     {
         using var builder = new KoboDatabaseBuilder();
-        builder.AddBook("g-nouveau", "Livre", "Auteur", isbn: "9782290353431",
+        builder.AddBook("file:///mnt/onboard/Livre.kepub.epub", "Livre", "Auteur", isbn: "9782290353431",
             dateLastRead: "2026-12-10 08:30:00");
         var device = builder.Build();
 

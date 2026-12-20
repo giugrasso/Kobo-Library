@@ -96,7 +96,13 @@ public sealed class KoboSyncService
                 return new KoboSyncResult(false, device, schema, assessment, null, Array.Empty<string>(), assessment.Explanation);
             }
 
-            var import = _importer.Import(device, schema, _local, _library.Books.GetAll());
+            // Catalogue classifié lu AVANT l'import : seuls les livres dont le
+            // fichier physique est confirmé peuvent être associés
+            // automatiquement ; les références sans fichier local, fichiers
+            // introuvables et entrées indéterminées restent importés
+            // (progression/annotations conservées) sans auto-association.
+            var catalog = _catalog.ReadCatalog(device, schema);
+            var import = _importer.Import(device, schema, _local, _library.Books.GetAll(), catalog.Books);
             var now = DateTime.UtcNow.ToString("O");
             var conflictMessages = new List<string>(import.Conflicts);
 
@@ -132,21 +138,25 @@ public sealed class KoboSyncService
                 }
             }
 
-            // Catalogue de la liseuse + comparaison + préparation (lecture seule).
-            var catalog = _catalog.ReadCatalog(device, schema);
+            // Comparaison + préparation (lecture seule) sur le catalogue classifié.
             var localBooks = _library.Books.GetAll();
             var comparison = KoboLibraryComparisonService.Compare(localBooks, catalog.Books);
             var transferPlan = KoboTransferPlanner.Build(localBooks, catalog.Books, comparison);
-            foreach (var warning in catalog.Warnings)
-                warnings++;
+            warnings += catalog.Warnings.Count;
 
             var details =
                 $"Schéma : {assessment.Status} ({assessment.Family}, DbVersion {schema.DbVersion?.ToString() ?? "?"}) · " +
                 $" WAL : {(schema.WalSidecarFiles.Count > 0 ? string.Join(", ", schema.WalSidecarFiles.Select(Path.GetFileName)) : "aucun")} · " +
                 $"{import.ReadingStates} état(s) de lecture, {import.Annotations} annotation(s), {import.Words} mot(s), " +
                 $"{import.AutoLinks.Count} lien(s) automatique(s), {import.Suggestions.Count} suggestion(s) · " +
-                $"Catalogue liseuse : {catalog.Books.Count} livre(s) ; associés {comparison.Matched.Count}, " +
+                $"Catalogue liseuse : {catalog.PresentCount} livre(s) physiquement présent(s), " +
+                $"{catalog.ReferenceWithoutLocalFileCount} référence(s) sans fichier local " +
+                $"({catalog.RemoteOrNotDownloadedCount} non téléchargée(s) établie(s)), " +
+                $"{catalog.MissingFileCount} fichier(s) introuvable(s), {catalog.UnknownBookCount} indéterminé(s), " +
+                $"{catalog.Technical.Count} contenu(s) technique(s)/interne(s) exclu(s) · " +
+                $"associés {comparison.Matched.Count}, liens non physiques {comparison.MatchedNonPhysicalList.Count}, " +
                 $"locaux seuls {comparison.LocalOnly.Count}, liseuse seule {comparison.DeviceOnly.Count}, " +
+                $"références non liées {comparison.ReferenceOnlyList.Count}, incertains {comparison.UncertainDeviceList.Count}, " +
                 $"à préparer {transferPlan.Items.Count}.";
             if (import.Warnings.Count > 0)
                 details += " Avertissements : " + string.Join(" ; ", import.Warnings);
@@ -255,8 +265,17 @@ public sealed class KoboSyncService
             var catalog = _catalog.ReadCatalog(device, schema);
             var deviceBook = catalog.Books.FirstOrDefault(b => string.Equals(b.ContentId, contentId, StringComparison.Ordinal));
             if (deviceBook is null)
+            {
                 return FailLink(startedAt, device, bookId,
                     $"le livre {contentId} n'existe pas sur la liseuse « {device.DisplayLabel} » — association refusée.");
+            }
+            if (deviceBook.Status != KoboCatalogItemStatus.PresentOnDevice)
+            {
+                return FailLink(startedAt, device, bookId,
+                    $"l'entrée {contentId} n'est pas un livre physiquement présent sur la liseuse " +
+                    $"({deviceBook.StatusLabel} : {deviceBook.StatusDetail}) — association refusée " +
+                    "(une référence sans fichier local ou introuvable ne constitue pas un EPUB installé).");
+            }
 
             var now = DateTime.UtcNow.ToString("O");
             _local.SetBookKoboInfo(book.Id, contentId, KoboSyncStates.Synced, device.DisplayLabel, now);

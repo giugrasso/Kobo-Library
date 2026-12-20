@@ -218,8 +218,9 @@ public class KoboCatalogTests : IDisposable
     [Fact]
     public void AssociationManuelleMetAJourLaBibliothequeLocaleSansToucherLaLiseuse()
     {
+        const string deviceContentId = "file:///mnt/onboard/Livre liseuse.kepub.epub";
         using var builder = new KoboDatabaseBuilder();
-        builder.AddBook("g1", "Livre liseuse", "Auteur", percentRead: 42);
+        builder.AddBook(deviceContentId, "Livre liseuse", "Auteur", percentRead: 42);
         var device = builder.Build();
         var shaAvant = LibraryService.ComputeSha256(device.DatabasePath);
         var library = CreateLibrary();
@@ -229,18 +230,18 @@ public class KoboCatalogTests : IDisposable
         library.Books.Update(other);
         var (service, _, history) = CreateSyncService(library);
 
-        var result = service.LinkBookManually(book.Id, "g1", device);
+        var result = service.LinkBookManually(book.Id, deviceContentId, device);
 
         Assert.True(result.Success, result.Message);
         var updated = library.Books.GetAll().Single(b => b.Id == book.Id);
-        Assert.Equal("g1", updated.KoboContentId);
+        Assert.Equal(deviceContentId, updated.KoboContentId);
         Assert.Equal(KoboSyncStates.Synced, updated.KoboSyncState);
         Assert.Equal(device.DisplayLabel, updated.KoboDeviceLabel);
         Assert.Equal(shaAvant, LibraryService.ComputeSha256(device.DatabasePath));
         Assert.Contains(history.GetRecent(), e => e.Mode == "association-manuelle" && e.Status == "success");
 
         // Un identifiant Kobo déjà connu n'est jamais écrasé.
-        var conflict = service.LinkBookManually(other.Id, "g1", device);
+        var conflict = service.LinkBookManually(other.Id, deviceContentId, device);
         Assert.False(conflict.Success);
         Assert.Contains("conservé", conflict.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Equal("ancien", library.Books.GetAll().Single(b => b.Id == other.Id).KoboContentId);

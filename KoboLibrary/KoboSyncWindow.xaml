@@ -125,7 +125,31 @@
             <TabItem Header="Catalogue liseuse" Style="{StaticResource TabItemDark}">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="14">
                     <StackPanel>
-                        <TextBlock x:Name="CatalogSummaryText" Text="Aucun catalogue chargé." Style="{StaticResource SectionTitle}"/>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="CatalogSummaryText" Text="Aucun catalogue chargé."
+                                       Style="{StaticResource SectionTitle}" VerticalAlignment="Center"
+                                       TextWrapping="Wrap"/>
+                            <ComboBox x:Name="CatalogFilterCombo" Grid.Column="1" Width="290" Height="30"
+                                      Margin="12,0,0,0" VerticalContentAlignment="Center"
+                                      Background="#202630" Foreground="{StaticResource TextBrush}"
+                                      SelectionChanged="CatalogFilterCombo_SelectionChanged"
+                                      ToolTip="Filtrer les entrées du catalogue par statut de présence">
+                                <ComboBoxItem Content="Tous les livres (hors technique)" IsSelected="True"/>
+                                <ComboBoxItem Content="Présents physiquement"/>
+                                <ComboBoxItem Content="Références sans fichier local"/>
+                                <ComboBoxItem Content="Fichiers introuvables"/>
+                                <ComboBoxItem Content="Indéterminés"/>
+                                <ComboBoxItem Content="Contenus techniques (exclus)"/>
+                            </ComboBox>
+                        </Grid>
+                        <TextBlock x:Name="CatalogFilterNoteText" TextWrapping="Wrap" FontSize="11"
+                                   Foreground="{StaticResource MutedBrush}" Margin="0,8,0,0"/>
+                        <TextBlock x:Name="CatalogEmptyText" Foreground="{StaticResource MutedBrush}"
+                                   FontSize="11" Margin="0,8,0,0" Visibility="Collapsed"/>
                         <ItemsControl x:Name="CatalogList" Margin="0,8,0,0"/>
                     </StackPanel>
                 </ScrollViewer>
