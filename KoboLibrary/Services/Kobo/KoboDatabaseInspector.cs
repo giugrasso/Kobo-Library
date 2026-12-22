@@ -55,13 +55,29 @@ public sealed class KoboDatabaseInspector
     public KoboSchemaReport Inspect(KoboDeviceInfo device)
     {
         _connections.EnsureDevicePresent(device);
-        using var connection = _connections.OpenReadOnly(device);
-        return Inspect(connection, device);
+        // Sidecars réellement présents AVANT ouverture (une connexion SQLite
+        // sur base WAL en crée tant qu'elle est ouverte, même sans écriture).
+        var existingSidecars = ExistingSidecarFiles(device);
+        // ReadWrite sans écriture : une connexion ReadOnly laisserait des
+        // sidecars -wal/-shm sur une base WAL après fermeture. Aucune écriture
+        // ici (PRAGMA et SELECT uniquement).
+        using var connection = _connections.OpenForDiagnostics(device);
+        return Inspect(connection, device, existingSidecars);
     }
 
     /// <summary>Inspection sur une connexion déjà ouverte (tests, réutilisation
     /// dans une même opération).</summary>
-    public KoboSchemaReport Inspect(SqliteConnection connection, KoboDeviceInfo? device)
+    public KoboSchemaReport Inspect(SqliteConnection connection, KoboDeviceInfo? device) =>
+        Inspect(connection, device, device is null ? [] : ExistingSidecarFiles(device));
+
+    private static IReadOnlyList<string> ExistingSidecarFiles(KoboDeviceInfo device) =>
+        new[] { "-wal", "-shm" }
+            .Select(s => device.DatabasePath + s)
+            .Where(File.Exists)
+            .ToList();
+
+    private static KoboSchemaReport Inspect(
+        SqliteConnection connection, KoboDeviceInfo? device, IReadOnlyList<string> walFiles)
     {
         var userVersion = ReadInt(connection, "PRAGMA user_version;") ?? 0;
         var journalMode = ReadString(connection, "PRAGMA journal_mode;") ?? "";
@@ -97,15 +113,10 @@ public sealed class KoboDatabaseInspector
             }
         }
 
-        var walFiles = device is null
-            ? []
-            : new[] { "-wal", "-shm" }
-                .Select(s => device.DatabasePath + s)
-                .Where(File.Exists)
-                .ToList();
+        var walFilesList = device is null ? [] : walFiles;
 
         return new KoboSchemaReport(userVersion, dbVersion, journalMode, integrityOk,
-            integrityMessage, tables, walFiles);
+            integrityMessage, tables, walFilesList);
     }
 
     private static IReadOnlyList<string> ReadColumns(SqliteConnection connection, string table)

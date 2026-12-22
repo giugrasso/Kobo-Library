@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 using System.Security.Cryptography;
 using KoboLibrary.Services.Epub;
@@ -164,7 +165,11 @@ public sealed class KoboCatalogService
             };
         }
 
-        using (var connection = _connections.OpenReadOnly(device))
+        // OpenForDiagnostics (ReadWrite sans écriture) plutôt qu'OpenReadOnly :
+        // sur une base WAL fermée propre, ReadOnly laisse -wal/-shm après
+        // fermeture, ce qui modifie le volume de la liseuse. Aucune écriture
+        // n'est exécutée ici (SELECT uniquement).
+        using (var connection = _connections.OpenForDiagnostics(device))
         {
             var annotationCounts = ReadAnnotationCounts(connection, schema, warnings);
 
@@ -441,6 +446,37 @@ public sealed class KoboCatalogService
     private static string Str(SqliteDataReader reader, int ordinal) =>
         reader.IsDBNull(ordinal) ? "" : reader.GetValue(ordinal)?.ToString() ?? "";
 
-    private static int Int(SqliteDataReader reader, int ordinal) =>
-        reader.IsDBNull(ordinal) ? 0 : Convert.ToInt32(reader.GetValue(ordinal));
+    /// <summary>Lecture entière défensive (SQLite typé dynamiquement : texte
+    /// booléen possible dans une colonne numérique) — jamais d'exception de
+    /// conversion, valeur non numérique → 0.</summary>
+    private static int Int(SqliteDataReader reader, int ordinal)
+    {
+        if (reader.IsDBNull(ordinal))
+            return 0;
+        var value = reader.GetValue(ordinal);
+        return value switch
+        {
+            long l => (int)Math.Clamp(l, int.MinValue, int.MaxValue),
+            int i => i,
+            short s => s,
+            byte b => b,
+            bool boolean => boolean ? 1 : 0,
+            double d => (int)Math.Round(d),
+            string text => ParseIntText(text),
+            _ => int.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture),
+                NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) ? parsed : 0,
+        };
+    }
+
+    private static int ParseIntText(string text)
+    {
+        var trimmed = text.Trim();
+        if (trimmed.Equals("true", StringComparison.OrdinalIgnoreCase))
+            return 1;
+        if (trimmed.Equals("false", StringComparison.OrdinalIgnoreCase))
+            return 0;
+        return int.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
+            ? parsed
+            : 0;
+    }
 }

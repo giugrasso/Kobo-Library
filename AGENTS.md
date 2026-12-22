@@ -367,6 +367,20 @@ désactiver le nullable pour les faire disparaître.
   parameters: » (liste vide, message trompeur — vérifié en reproduction
   hors application). Toujours créer une commande neuve
   (`KoboSyncRepository.ResolveConflicts` en est la cause corrigée).
+- Kobo — lectures lecture seule (inspection, catalogue, import des données de
+  lecture) : utiliser `KoboConnectionManager.OpenForDiagnostics` (ReadWrite
+  SANS écriture) et jamais `OpenReadOnly` — sur une base WAL fermée propre,
+  `ReadOnly` laisse `-wal`/`-shm` sur le volume de la liseuse après fermeture
+  (vérifié le 22/12/2026 : OpenForDiagnostics ne laisse aucun sidecar, SHA et
+  mtime du principal inchangés). Ne jamais exécuter d'écriture sur cette
+  connexion. `KoboDatabaseInspector` relève les sidecars présents AVANT
+  ouverture (la connexion en crée tant qu'elle est ouverte).
+- Kobo — SQLite est typé dynamiquement : une colonne déclarée `INTEGER` peut
+  contenir du texte booléen sur la vraie base (observé le 22/12/2026 :
+  `Bookmark.Hidden` = `'false'` sur un signet `dogear` récent). Toute lecture
+  numérique doit être défensive (`KoboReadingDataImporter.Int/Long/Double`,
+  `KoboCatalogService.Int` : `'true'`/`'false'` et texte non numérique ne
+  doivent JAMAIS lever de `FormatException`).
 - Kobo — la copie de fichiers principal+`-wal`+`-shm` comme repli de
   lecture a été SUPPRIMÉE de `KoboConnectionManager` (décembre 2026, point 1
   de la relecture technique) : aucune garantie de cohérence si la liseuse

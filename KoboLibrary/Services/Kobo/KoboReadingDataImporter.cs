@@ -1,3 +1,4 @@
+using System.Globalization;
 using KoboLibrary.Models;
 
 namespace KoboLibrary.Services.Kobo;
@@ -49,7 +50,9 @@ public sealed class KoboReadingDataImporter
         List<DeviceBookmarkRow> deviceBookmarks;
         List<DeviceWordRow> deviceWords;
 
-        using (var connection = _connections.OpenReadOnly(device))
+        // ReadWrite sans écriture (SELECT uniquement) : ne laisse aucun sidecar
+        // -wal/-shm sur la liseuse, contrairement à OpenReadOnly sur base WAL.
+        using (var connection = _connections.OpenForDiagnostics(device))
         {
             deviceReadings = ReadReadings(connection, schema, warnings);
             deviceBookmarks = ReadBookmarks(connection, schema, warnings);
@@ -261,8 +264,8 @@ public sealed class KoboReadingDataImporter
         {
             bookmarks.Add(new DeviceBookmarkRow(
                 reader.GetString(0), Str(reader, 1), Str(reader, 2), Str(reader, 3), Str(reader, 4),
-                Int(reader, 5), reader.IsDBNull(6) ? 0 : reader.GetDouble(6), Str(reader, 7),
-                reader.IsDBNull(8) ? 0 : Convert.ToInt64(reader.GetValue(8)), Str(reader, 9), Str(reader, 10),
+                Int(reader, 5), Double(reader, 6), Str(reader, 7),
+                Long(reader, 8), Str(reader, 9), Str(reader, 10),
                 Int(reader, 11), Str(reader, 12)));
         }
         return bookmarks;
@@ -297,6 +300,76 @@ public sealed class KoboReadingDataImporter
     private static string Str(Microsoft.Data.Sqlite.SqliteDataReader reader, int ordinal) =>
         reader.IsDBNull(ordinal) ? "" : reader.GetValue(ordinal)?.ToString() ?? "";
 
-    private static int Int(Microsoft.Data.Sqlite.SqliteDataReader reader, int ordinal) =>
-        reader.IsDBNull(ordinal) ? 0 : Convert.ToInt32(reader.GetValue(ordinal));
+    /// <summary>Lecture entière défensive : SQLite est typé dynamiquement et
+    /// une même colonne peut contenir un entier ou du texte booléen observé
+    /// sur la vraie liseuse (ex. Bookmark.Hidden = 'false'). Jamais
+    /// d'exception de conversion : valeur non numérique → 0.</summary>
+    private static int Int(Microsoft.Data.Sqlite.SqliteDataReader reader, int ordinal)
+    {
+        if (reader.IsDBNull(ordinal))
+            return 0;
+        return reader.GetValue(ordinal) switch
+        {
+            long l => (int)Math.Clamp(l, int.MinValue, int.MaxValue),
+            int i => i,
+            short s => s,
+            byte b => b,
+            bool boolean => boolean ? 1 : 0,
+            double d => (int)Math.Round(d),
+            string text => ParseIntText(text),
+            _ => int.TryParse(Convert.ToString(reader.GetValue(ordinal), CultureInfo.InvariantCulture),
+                NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) ? parsed : 0,
+        };
+    }
+
+    private static int ParseIntText(string text)
+    {
+        var trimmed = text.Trim();
+        if (trimmed.Equals("true", StringComparison.OrdinalIgnoreCase))
+            return 1;
+        if (trimmed.Equals("false", StringComparison.OrdinalIgnoreCase))
+            return 0;
+        return int.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
+            ? parsed
+            : 0;
+    }
+
+    private static long Long(Microsoft.Data.Sqlite.SqliteDataReader reader, int ordinal)
+    {
+        if (reader.IsDBNull(ordinal))
+            return 0;
+        return reader.GetValue(ordinal) switch
+        {
+            long l => l,
+            int i => i,
+            short s => s,
+            byte b => b,
+            bool boolean => boolean ? 1L : 0L,
+            double d => (long)Math.Round(d),
+            string text => long.TryParse(text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
+                ? parsed
+                : ParseIntText(text),
+            _ => 0,
+        };
+    }
+
+    private static double Double(Microsoft.Data.Sqlite.SqliteDataReader reader, int ordinal)
+    {
+        if (reader.IsDBNull(ordinal))
+            return 0;
+        return reader.GetValue(ordinal) switch
+        {
+            double d => d,
+            long l => l,
+            int i => i,
+            short s => s,
+            byte b => b,
+            bool boolean => boolean ? 1 : 0,
+            string text when double.TryParse(text.Trim(), NumberStyles.Float,
+                CultureInfo.InvariantCulture, out var parsed) => parsed,
+            string text when double.TryParse(text.Trim(), NumberStyles.Float,
+                CultureInfo.CurrentCulture, out var parsed) => parsed,
+            _ => 0,
+        };
+    }
 }

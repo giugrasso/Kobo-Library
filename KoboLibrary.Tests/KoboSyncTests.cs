@@ -440,6 +440,37 @@ public class KoboSyncTests : IDisposable
     }
 
     [Fact]
+    public void SignetAvecHiddenTexteFalseImporteSansEchec()
+    {
+        // Observation réelle du 22/12/2026 (DbVersion 176) : un signet
+        // « dogear » récent stocke Bookmark.Hidden en TEXTE 'false' alors que
+        // la colonne est déclarée INTEGER — l'import ne doit pas lever.
+        using var builder = new KoboDatabaseBuilder();
+        const string contentId = "g1";
+        builder.AddBook(contentId, "Livre", "Auteur");
+        builder.AddBookmark("bm-dogear", contentId, text: "signet de page");
+        var device = builder.Build();
+        using (var connection = new SqliteConnection($"Data Source={device.DatabasePath};Pooling=False"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE Bookmark SET Hidden = 'false', Type = 'dogear' WHERE BookmarkID = 'bm-dogear';";
+            command.ExecuteNonQuery();
+        }
+
+        var library = CreateLibrary();
+        AddLocalBook(library, "Livre.epub", "Livre", "Auteur");
+        var (service, local, _) = CreateSyncService(library);
+
+        var result = service.RunReadOnlySync(device);
+        Assert.True(result.Success, result.Message);
+
+        var annotation = Assert.Single(local.GetAnnotations());
+        Assert.Equal("bm-dogear", annotation.BookmarkId);
+        Assert.Equal(0, annotation.Hidden);
+    }
+
+    [Fact]
     public void IncoherenceReadStatusPercentReadSignaleeSansCorrection()
     {
         using var builder = new KoboDatabaseBuilder();
