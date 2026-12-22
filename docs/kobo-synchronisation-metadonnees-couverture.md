@@ -143,6 +143,30 @@ depuis leur dossier de sauvegarde.
   sur la liseuse pour vérification visuelle après import Nickel.
   Suite : **358 tests réussis / 358**.
 
+## Corrections après le deuxième essai (22/12/2026)
+
+- **« 17 livres sur 17 en conflits »** : `KoboPlacement` comparait le fichier
+  de la liseuse (OPF/couverture réécrits par la synchronisation) au fichier
+  local octet pour octet et classait la destination occupée en `Conflict`.
+  Désormais, si les chapitres sont identiques (empreinte textuelle
+  `TextSha256` et nombre de chapitres égaux), le livre est classé
+  `AlreadyPresentStructural` (« Déjà présent — contenu identique », détail
+  « métadonnées/couverture locales intégrées ») — plus de faux conflit après
+  une synchronisation métadonnées/couverture.
+- **Séries Calibre dans l'EPUB** : `EpubService.ReadSeries` lisait la valeur
+  d'élément de `<meta name="calibre:series">` mais pas l'attribut `content`
+  utilisé par Calibre (`<meta name="calibre:series" content="…"/>`) ; les
+  deux formes sont lues.
+- **Livre factice** reconstruit en EPUB 2 valide (OPF 2 + `toc.ncx` +
+  couverture JPEG 600×900 rayée + métadonnées série Calibre et
+  `belongs-to-collection`) ; ses 3 caches de couverture ont été générés comme
+  JPEG valides aux dimensions Kobo.
+- **Import Nickel interrompu** : après rebranchement trop précoce, la base
+  ne contenait aucune ligne pour le livre factice et 47 caches sur 48
+  étaient à moitié écrits (non-JPEG). Caches valides restaurés pour les
+  17 livres ; laisser l'import Nickel se terminer complètement avant de
+  rebrancher. Suite : **360 tests réussis / 360**.
+
 ## Limites et risques résiduels
 
 - `KoboReplacementWriter` reste le writer de remplacement contrôlé : les

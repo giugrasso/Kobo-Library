@@ -97,6 +97,37 @@ public class KoboSyncFeatureTests : IDisposable
     // ---- Placement / nommage --------------------------------------------------
 
     [Fact]
+    public void FichierLiseuseAuxMetadonneesReecrites_NApparaitPlusEnConflit()
+    {
+        // Après une synchronisation métadonnées/couverture, le fichier de la
+        // liseuse n'est plus identique octet pour octet au fichier local
+        // (OPF/couverture réécrits) mais les chapitres sont identiques :
+        // ce n'est pas un conflit.
+        var localPath = Path.Combine(_root, "local.epub");
+        var opfLocal = EpubBuilder.DefaultOpf.Replace("<dc:title>Titre de test</dc:title><dc:creator>Auteur Un</dc:creator>", "<dc:title>Titre local</dc:title><dc:creator>Auteur Local</dc:creator>");
+        var opfDevice = EpubBuilder.DefaultOpf.Replace("<dc:title>Titre de test</dc:title>", "<dc:title>Titre local</dc:title>");
+        File.WriteAllBytes(localPath, BuildWithChapter(opfLocal));
+        var book = new Book { Id = 1, Title = "Titre local", Author = "Auteur Local", FilePath = localPath };
+
+        var device = MakeDevice();
+        var destination = Path.Combine(KoboPlacement.DeviceRoot(device), KoboPlacement.BuildRelativePath(book));
+        Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+        File.WriteAllBytes(destination, BuildWithChapter(opfDevice));
+
+        var plan = KoboPlacement.Build([book], [], device);
+
+        var entry = Assert.Single(plan.Entries);
+        Assert.Equal(KoboPlacementKind.AlreadyPresentStructural, entry.Kind);
+        Assert.Equal(0, plan.ConflictCount);
+        Assert.Contains("Même contenu de lecture", string.Join(" ", entry.Details));
+    }
+
+    private static byte[] BuildWithChapter(string opf) =>
+        EpubBuilder.Build(opfContent: opf, extraEntries: zip =>
+            EpubBuilder.AddEntry(zip, "OEBPS/chapter.xhtml",
+                "<html xmlns=\"http://www.w3.org/1999/xhtml\"><body>Chapitre identique</body></html>"));
+
+    [Fact]
     public void KoboPlacement_SanitizeEtCheminRelatif()
     {
         Assert.Equal("KoboLibrary", KoboPlacement.LibraryFolder);

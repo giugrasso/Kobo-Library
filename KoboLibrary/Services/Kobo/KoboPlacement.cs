@@ -307,6 +307,21 @@ public static class KoboPlacement
                         [$"Contenu identique déjà présent à la destination (conteneur ZIP différent) : {rel}"], false));
                     continue;
                 }
+                // Même contenu de lecture (empreinte textuelle des chapitres
+                // identique) alors que le fichier de la liseuse diffère : c'est
+                // le cas normal après une synchronisation métadonnées/couverture
+                // (OPF/couverture réécrits par KoboLibrary, chapitres inchangés).
+                // Ce n'est PAS un conflit : le livre est déjà présent et ses
+                // métadonnées sont traitées par la synchronisation dédiée.
+                if (targetFp is not null && localFp.ChapterCount > 0 &&
+                    targetFp.ChapterCount == localFp.ChapterCount &&
+                    targetFp.TextSha256 == localFp.TextSha256)
+                {
+                    entries.Add(new KoboPlacementEntry(book, null, KoboPlacementKind.AlreadyPresentStructural,
+                        "Déjà présent — contenu identique", rel, full,
+                        [$"Même contenu de lecture déjà présent à la destination (métadonnées/couverture locales intégrées dans le fichier de la liseuse) : {rel}"], false));
+                    continue;
+                }
                 entries.Add(new KoboPlacementEntry(book, null, KoboPlacementKind.Conflict,
                     "Conflit", rel, full,
                     [$"Un fichier différent occupe déjà la destination : {rel}"], false));

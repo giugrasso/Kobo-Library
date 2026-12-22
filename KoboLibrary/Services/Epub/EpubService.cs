@@ -208,16 +208,21 @@ public sealed class EpubService
             return ((string?)collection.Value.Trim(), NullIfEmpty((string?)position?.Value?.Trim()));
         }
 
-        // Variante fréquente (Calibre) : <meta name="calibre:series"> / <meta name="calibre:series_index">
+        // Variante fréquente (Calibre) : <meta name="calibre:series" content="…"/>
+        // (attribut « content », forme utilisée dans les OPF Calibre réels) ou
+        // forme à valeur d'élément <meta name="calibre:series">…</meta>.
         var metas = metadata.Elements(OpfNs + "meta").Concat(metadata.Elements("meta")).ToList();
         var calibreSeries = metas.FirstOrDefault(m => (string?)m.Attribute("name") == "calibre:series");
         if (calibreSeries is not null)
         {
             var calibreIndex = metas.FirstOrDefault(m => (string?)m.Attribute("name") == "calibre:series_index");
-            return (NullIfEmpty(calibreSeries.Value?.Trim()), NullIfEmpty(calibreIndex?.Value?.Trim()));
+            return (MetaValue(calibreSeries), calibreIndex is null ? null : MetaValue(calibreIndex));
         }
 
         return (null, null);
+
+        static string? MetaValue(XElement meta) =>
+            NullIfEmpty(meta.Attribute("content")?.Value?.Trim() ?? meta.Value?.Trim());
     }
 
     private static string? ReadIdentifier(XElement package, XElement? metadata)

@@ -138,6 +138,30 @@ public class EpubServiceTests : IDisposable
     }
 
     [Fact]
+    public void ReadMetadata_SerieCalibreViaAttributContent()
+    {
+        // Forme réellement produite par Calibre : attribut content.
+        const string opf = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <package xmlns="http://www.idpf.org/2007/opf" version="2.0">
+              <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+                <dc:title>Livre Calibre</dc:title>
+                <meta name="calibre:series" content="Série Contenu"/>
+                <meta name="calibre:series_index" content="2"/>
+              </metadata>
+              <manifest/>
+              <spine/>
+            </package>
+            """;
+        var path = WriteEpub(EpubBuilder.Build(opfContent: opf));
+
+        var metadata = _service.ReadMetadata(path);
+
+        Assert.Equal("Série Contenu", metadata.Series);
+        Assert.Equal("2", metadata.VolumeNumber);
+    }
+
+    [Fact]
     public void ReadMetadata_CouvertureEpub2ViaMetaNameCover()
     {
         const string opf = """
