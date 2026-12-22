@@ -148,12 +148,15 @@ public sealed class KoboMetadataCoverSyncService
 
             var db = match.DatabaseBook;
             var seriesFloatDiffers = SeriesNumberFloatDiffers(book, aux?.SeriesNumberFloat);
-            var metadataDiffers = DbMetadataDiffers(book, db) || seriesFloatDiffers;
+            var seriesIdDiffers = SeriesIdDiffers(book, aux?.SeriesID);
+            var metadataDiffers = DbMetadataDiffers(book, db) || seriesFloatDiffers || seriesIdDiffers;
             if (metadataDiffers)
             {
                 var dbDiff = DescribeDbDiff(book, db);
                 if (seriesFloatDiffers)
                     dbDiff += (dbDiff.Length == 0 ? "" : ", ") + "SeriesNumberFloat";
+                if (seriesIdDiffers)
+                    dbDiff += (dbDiff.Length == 0 ? "" : ", ") + "SeriesID";
                 details.Add("métadonnées base Kobo différentes" + (dbDiff.Length == 0 ? "" : $" ({dbDiff})"));
             }
 
@@ -479,6 +482,13 @@ public sealed class KoboMetadataCoverSyncService
                !current.Equals(desired);
     }
 
+    private static bool SeriesIdDiffers(Book book, string? deviceSeriesId)
+    {
+        if (!KoboContentWriter.CanOverwriteDeviceValue("Series", book.Series))
+            return false;
+        return !string.Equals((deviceSeriesId ?? "").Trim(), book.Series.Trim(), StringComparison.Ordinal);
+    }
+
     private string? UpdateCoverCache(KoboDeviceInfo device, string imageId, byte[] coverBytes, out int updated)
     {
         updated = 0;
@@ -549,7 +559,7 @@ public sealed class KoboMetadataCoverSyncService
 
     // ---- Base Kobo (lecture seule pour le plan / ImageId) ---------------------
 
-    private sealed record DeviceAux(string ImageId, string SeriesNumberFloat);
+    private sealed record DeviceAux(string ImageId, string SeriesNumberFloat, string SeriesID);
 
     private Dictionary<string, DeviceAux> ReadDeviceAux(KoboDeviceInfo device)
     {
@@ -569,9 +579,10 @@ public sealed class KoboMetadataCoverSyncService
                 return result;
             var imageExpr = columns.Contains("ImageId") ? "ImageId" : "NULL";
             var floatExpr = columns.Contains("SeriesNumberFloat") ? "SeriesNumberFloat" : "NULL";
+            var seriesIdExpr = columns.Contains("SeriesID") ? "SeriesID" : "NULL";
             using var command = connection.CreateCommand();
             command.CommandText =
-                $"SELECT ContentID, {imageExpr}, {floatExpr} FROM content " +
+                $"SELECT ContentID, {imageExpr}, {floatExpr}, {seriesIdExpr} FROM content " +
                 "WHERE TRIM(COALESCE(ContentType, '')) = '6';";
             using var rows = command.ExecuteReader();
             while (rows.Read())
@@ -579,8 +590,9 @@ public sealed class KoboMetadataCoverSyncService
                 var id = rows.IsDBNull(0) ? "" : rows.GetValue(0)?.ToString() ?? "";
                 var imageId = rows.IsDBNull(1) ? "" : rows.GetValue(1)?.ToString() ?? "";
                 var seriesFloat = rows.IsDBNull(2) ? "" : rows.GetValue(2)?.ToString() ?? "";
+                var seriesId = rows.IsDBNull(3) ? "" : rows.GetValue(3)?.ToString() ?? "";
                 if (id.Length > 0)
-                    result[id] = new DeviceAux(imageId, seriesFloat);
+                    result[id] = new DeviceAux(imageId, seriesFloat, seriesId);
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException

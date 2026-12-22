@@ -183,6 +183,24 @@ depuis leur dossier de sauvegarde.
   `Auteur Factice`, série `Série Factice` n° 2, couverture rayée 600×900).
   Vérification : 0 OPF avec préfixe `opf:` restant.
 
+## Séries : colonne `SeriesID` (22/12/2026)
+
+Kobo/Nickel ne lit pas les séries depuis les EPUB sideloadés : la page
+« Séries » regroupe les livres via la colonne `content.SeriesID` (Calibre y
+écrit le nom de la série, ou réutilise un `SeriesID` existant pour la même
+série). `Series`, `SeriesNumber` et `SeriesNumberFloat` seuls ne suffisent pas.
+Le writer de remplacement met désormais aussi à jour `SeriesID` (= nom de la
+série, uniquement si la colonne existe), et le plan détecte cet écart.
+Appliqué le 22/12/2026 aux 8 livres à série (`Dream Harbor` ×5, `Mariposa` ×2,
+`La femme de ménage` ×1), intégrité ok, aucun sidecar.
+
+Note couvertures : l'affichage « plus petite sur fond noir » correspond aux
+couvertures sources dont le rapport largeur/hauteur est plus étroit que le
+cadre Kobo (355×479, rapport 0,741) — Kobo les incruste sur fond noir
+(comportement d'origine, visible aussi sur les anciens caches Kobo). Les
+couvertures étroites (Dream Harbor, etc.) sont concernées ; les normaliser
+imposerait un recadrage/étirement de l'image de couverture.
+
 ## Limites et risques résiduels
 
 - `KoboReplacementWriter` reste le writer de remplacement contrôlé : les

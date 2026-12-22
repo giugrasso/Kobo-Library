@@ -1079,6 +1079,20 @@ public sealed class KoboReplacementWriter : IKoboReplacementWriter
                 changes.Add(new ColumnChange("SeriesNumberFloat", oldText,
                     desiredFloat.ToString(CultureInfo.InvariantCulture)));
         }
+
+        // SeriesID : identifiant de regroupement de série utilisé par la page
+        // « Séries » de Kobo (les livres sideloadés n'ont pas de série lue
+        // depuis l'EPUB ; calibre écrit SeriesID = nom de la série, ou réutilise
+        // un SeriesID existant pour une même série du store). Observé : NULL
+        // pour les livres sideloadés. Uniquement si la colonne existe.
+        if (row.Values.ContainsKey("SeriesID") &&
+            KoboContentWriter.CanOverwriteDeviceValue("Series", book.Series))
+        {
+            var desiredSeriesId = book.Series.Trim();
+            var oldSeriesId = row.Get("SeriesID");
+            if (!string.Equals(oldSeriesId, desiredSeriesId, StringComparison.Ordinal))
+                changes.Add(new ColumnChange("SeriesID", oldSeriesId, desiredSeriesId));
+        }
         return changes;
     }
 

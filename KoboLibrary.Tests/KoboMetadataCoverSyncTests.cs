@@ -294,7 +294,8 @@ public class KoboMetadataCoverSyncTests : IDisposable
         _disposables.Add(builder);
         builder.AddBook("g1", "Titre", "Auteur");
         ExecuteSql(builder.DatabasePath, "ALTER TABLE content ADD COLUMN SeriesNumberFloat REAL;");
-        ExecuteSql(builder.DatabasePath, "UPDATE content SET SeriesNumberFloat = 0 WHERE ContentID = 'g1';");
+        ExecuteSql(builder.DatabasePath, "ALTER TABLE content ADD COLUMN SeriesID TEXT;");
+        ExecuteSql(builder.DatabasePath, "UPDATE content SET SeriesNumberFloat = 0, SeriesID = NULL WHERE ContentID = 'g1';");
         var device = builder.Build();
 
         var connections = new KoboConnectionManager();
@@ -316,11 +317,15 @@ public class KoboMetadataCoverSyncTests : IDisposable
         Assert.True(outcome.Success, outcome.Message);
         Assert.Contains("SeriesNumber", outcome.ModifiedColumns);
         Assert.Contains("SeriesNumberFloat", outcome.ModifiedColumns);
+        Assert.Contains("SeriesID", outcome.ModifiedColumns);
         using var connection = new SqliteConnection($"Data Source={device.DatabasePath};Pooling=False;Mode=ReadOnly");
         connection.Open();
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT SeriesNumberFloat FROM content WHERE ContentID = 'g1';";
-        Assert.Equal(2.0, Convert.ToDouble(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture));
+        command.CommandText = "SELECT SeriesNumberFloat, SeriesID FROM content WHERE ContentID = 'g1';";
+        using var reader = command.ExecuteReader();
+        Assert.True(reader.Read());
+        Assert.Equal(2.0, Convert.ToDouble(reader.GetValue(0), System.Globalization.CultureInfo.InvariantCulture));
+        Assert.Equal("Saga", reader.GetValue(1)?.ToString());
     }
 
     [Fact]
