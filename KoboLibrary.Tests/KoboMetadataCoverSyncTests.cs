@@ -1,4 +1,5 @@
 using System.IO;
+using KoboLibrary.Data;
 using KoboLibrary.Models;
 using KoboLibrary.Services;
 using KoboLibrary.Services.Epub;
@@ -226,6 +227,100 @@ public class KoboMetadataCoverSyncTests : IDisposable
         var entry = Assert.Single(plan2.Entries);
         Assert.False(entry.EpubDiffers);
         Assert.False(entry.CoverDiffers);
+    }
+
+    [Fact]
+    public void CouvertureLocaleMoinsResolueNeRemplacePasCelleDeLEpub()
+    {
+        // Miniature locale 1×1 face à une couverture existante 20×30 : la
+        // couverture de l'EPUB doit être conservée (pas de dégradation),
+        // seules les métadonnées sont mises à jour.
+        var oldCover = KoboCoverImageRenderer.RenderJpeg(OldPng, 20, 30, false);
+        var deviceBytes = EpubBuilder.Build(opfContent: """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
+              <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+                <dc:identifier id="uid">urn:uuid:meta-cover-small</dc:identifier>
+                <dc:title>Ancien titre</dc:title>
+                <dc:creator>Ancien auteur</dc:creator>
+                <dc:language>fr</dc:language>
+              </metadata>
+              <manifest>
+                <item id="coverimage" href="cover.jpg" media-type="image/jpeg" properties="cover-image"/>
+              </manifest>
+              <spine/>
+            </package>
+            """, extraEntries: zip => EpubBuilder.AddBinaryEntry(zip, "OEBPS/cover.jpg", oldCover));
+
+        var builder = new KoboDatabaseBuilder();
+        _disposables.Add(builder);
+        const string contentId = "file:///mnt/onboard/KoboLibrary/Auteur/Titre/Titre.epub";
+        builder.AddBook(contentId, "Ancien titre", "Ancien auteur", createLocalFile: false);
+        var device = builder.Build();
+        var deviceEpubPath = Path.Combine(builder.DeviceDirectory, "KoboLibrary", "Auteur", "Titre", "Titre.epub");
+        Directory.CreateDirectory(Path.GetDirectoryName(deviceEpubPath)!);
+        File.WriteAllBytes(deviceEpubPath, deviceBytes);
+
+        var connections = new KoboConnectionManager();
+        var schema = new KoboDatabaseInspector(connections).Inspect(device);
+        var catalog = new KoboCatalogService(connections).ReadCatalog(device, schema);
+
+        var localCoverPath = Path.Combine(_root, "miniature.png");
+        File.WriteAllBytes(localCoverPath, LocalPng); // 1×1
+        var localBook = new Book
+        {
+            Id = 2,
+            Title = "Titre local",
+            Author = "Auteur local",
+            CoverPath = localCoverPath,
+            KoboContentId = contentId,
+            FilePath = localCoverPath,
+        };
+        var service = new KoboMetadataCoverSyncService(connections, new FakeReplacementWriter(),
+            new KoboBackupService(connections, Path.Combine(_root, "backups2")));
+
+        var plan = service.BuildPlan(device, [localBook], catalog);
+
+        var entry = Assert.Single(plan.Entries);
+        Assert.True(entry.EpubDiffers);       // métadonnées OPF différentes
+        Assert.False(entry.CoverDiffers);     // couverture locale non retenue
+        Assert.Contains(plan.Warnings, w => w.Contains("moins résolue"));
+    }
+
+    [Fact]
+    public void ReplacementWriterMetAJourSeriesNumberFloat()
+    {
+        var builder = new KoboDatabaseBuilder();
+        _disposables.Add(builder);
+        builder.AddBook("g1", "Titre", "Auteur");
+        ExecuteSql(builder.DatabasePath, "ALTER TABLE content ADD COLUMN SeriesNumberFloat REAL;");
+        ExecuteSql(builder.DatabasePath, "UPDATE content SET SeriesNumberFloat = 0 WHERE ContentID = 'g1';");
+        var device = builder.Build();
+
+        var connections = new KoboConnectionManager();
+        var library = new LibraryService(Path.Combine(_root, "lib-series-float"));
+        var journal = new KoboWriteJournalRepository(new LibraryDatabase(library.DatabasePath));
+        var backup = new KoboBackupService(connections, Path.Combine(_root, "backups-series-float"));
+        var writer = new KoboReplacementWriter(connections, backup, journal)
+        {
+            SnapshotStabilityDelay = TimeSpan.FromMilliseconds(10),
+        };
+        var book = new Book
+        {
+            Id = 1, KoboContentId = "g1", Title = "Titre", Author = "Auteur",
+            Series = "Saga", VolumeNumber = "2",
+        };
+
+        var outcome = writer.ReplaceMetadata(new KoboReplacementRequest(book, device));
+
+        Assert.True(outcome.Success, outcome.Message);
+        Assert.Contains("SeriesNumber", outcome.ModifiedColumns);
+        Assert.Contains("SeriesNumberFloat", outcome.ModifiedColumns);
+        using var connection = new SqliteConnection($"Data Source={device.DatabasePath};Pooling=False;Mode=ReadOnly");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT SeriesNumberFloat FROM content WHERE ContentID = 'g1';";
+        Assert.Equal(2.0, Convert.ToDouble(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture));
     }
 
     [Fact]

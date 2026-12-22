@@ -1061,7 +1061,35 @@ public sealed class KoboReplacementWriter : IKoboReplacementWriter
             if (!string.Equals(oldValue, newValue, StringComparison.Ordinal))
                 changes.Add(new ColumnChange(column, oldValue, newValue));
         }
+
+        // Colonne dérivée observée sur la vraie base (DbVersion 176) :
+        // SeriesNumberFloat est le numéro de série numérique utilisé par
+        // Nickel pour l'affichage/le tri des séries (les livres du store ont
+        // 32, 4, 3… là où SeriesNumber est le texte « 32 »). Elle n'existe pas
+        // dans les schémas synthétiques anciens : mise à jour uniquement si la
+        // colonne est présente dans la ligne cible.
+        if (row.Values.ContainsKey("SeriesNumberFloat") &&
+            KoboContentWriter.CanOverwriteDeviceValue("SeriesNumber", book.VolumeNumber) &&
+            TryParseVolumeNumber(book.VolumeNumber, out var desiredFloat))
+        {
+            var oldText = row.Get("SeriesNumberFloat");
+            var same = double.TryParse(oldText, NumberStyles.Float, CultureInfo.InvariantCulture, out var oldFloat)
+                       && oldFloat.Equals(desiredFloat);
+            if (!same)
+                changes.Add(new ColumnChange("SeriesNumberFloat", oldText,
+                    desiredFloat.ToString(CultureInfo.InvariantCulture)));
+        }
         return changes;
+    }
+
+    private static bool TryParseVolumeNumber(string? volume, out double value)
+    {
+        value = 0;
+        if (string.IsNullOrWhiteSpace(volume))
+            return false;
+        var normalized = volume.Trim().Replace(',', '.');
+        return double.TryParse(normalized, NumberStyles.Float, CultureInfo.InvariantCulture, out value)
+               && !double.IsNaN(value) && !double.IsInfinity(value);
     }
 
     private static bool ChangesEqual(IReadOnlyList<ColumnChange> a, IReadOnlyList<ColumnChange> b)

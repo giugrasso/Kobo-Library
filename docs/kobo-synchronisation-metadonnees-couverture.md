@@ -113,6 +113,36 @@ depuis leur dossier de sauvegarde.
   0 avertissement. Nouveaux tests : `EpubMetadataWriterTests` (5),
   `KoboMetadataCoverSyncTests` (4).
 
+## Corrections après le premier test réel (22/12/2026)
+
+- **Couvertures** : ne remplacer la couverture de l'EPUB que si la couverture
+  locale a une résolution (aire en pixels) au moins égale à la couverture
+  existante. Les couvertures téléchargées « enrichies » de certains livres
+  sont des miniatures 128×198 : elles dégradaient les couvertures d'origine
+  haute résolution et s'affichaient agrandies sur fond noir. Cinq livres
+  concernés (`L'intruse`, `La psy`, `La locataire`, `La prof`, `Le dîner`) :
+  la couverture existante est conservée et un avertissement est affiché dans
+  le plan. Les caches `.kobo-images` ne sont réécrits que si la couverture
+  est réellement remplacée.
+- **Séries** : la base Kobo réelle possède aussi `SeriesNumberFloat` (numéro
+  de série numérique utilisé par Nickel pour l'affichage/tri ; les livres du
+  store ont p. ex. 32, 4, 3 alors que `SeriesNumber` est le texte « 32 »).
+  Le writer de remplacement met désormais à jour `SeriesNumberFloat` quand la
+  colonne existe (sans l'ajouter à la liste blanche générale des lots
+  historiques), et le plan détecte un écart sur cette colonne.
+- **Caches à moitié écrits** : après un débranchement/rebranchement pendant
+  l'import Nickel, certains `.parsed` peuvent rester incomplets (contenu
+  d'autres fichiers, taille inchangée). Ce n'est pas une corruption produite
+  par l'application : après restauration des originaux sauvegardés, laisser
+  l'import Nickel se terminer complètement avant de rebrancher.
+- Validation du 22/12/2026 : originaux restaurés depuis `KoboBackups`,
+  synchronisation corrigée rejouée (8 livres `SeriesNumberFloat` mis à jour,
+  17 EPUB réécrits sans dégrader les couvertures, 0 cache modifié),
+  livre factice `ZZ Test KoboLibrary` (« Auteur Factice », série
+  `Série Factice` n° 2, couverture rayée magenta/cyan/jaune 600×900) copié
+  sur la liseuse pour vérification visuelle après import Nickel.
+  Suite : **358 tests réussis / 358**.
+
 ## Limites et risques résiduels
 
 - `KoboReplacementWriter` reste le writer de remplacement contrôlé : les

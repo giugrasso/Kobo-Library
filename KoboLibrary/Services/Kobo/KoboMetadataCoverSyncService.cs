@@ -117,7 +117,7 @@ public sealed class KoboMetadataCoverSyncService
                 byBinarySha[sha] = match;
         }
 
-        var imageIds = ReadImageIds(device);
+        var auxByContentId = ReadDeviceAux(device);
 
         foreach (var book in localBooks)
         {
@@ -142,14 +142,20 @@ public sealed class KoboMetadataCoverSyncService
 
             var contentId = match.DatabaseBook.ContentId;
             var deviceFile = match.PhysicalBook.FullPath;
-            imageIds.TryGetValue(contentId, out var imageId);
-            imageId ??= "";
+            auxByContentId.TryGetValue(contentId, out var aux);
+            var imageId = aux?.ImageId ?? "";
             var details = new List<string>();
 
             var db = match.DatabaseBook;
-            var metadataDiffers = DbMetadataDiffers(book, db);
+            var seriesFloatDiffers = SeriesNumberFloatDiffers(book, aux?.SeriesNumberFloat);
+            var metadataDiffers = DbMetadataDiffers(book, db) || seriesFloatDiffers;
             if (metadataDiffers)
-                details.Add("métadonnées base Kobo différentes" + DescribeDbDiff(book, db));
+            {
+                var dbDiff = DescribeDbDiff(book, db);
+                if (seriesFloatDiffers)
+                    dbDiff += (dbDiff.Length == 0 ? "" : ", ") + "SeriesNumberFloat";
+                details.Add("métadonnées base Kobo différentes" + (dbDiff.Length == 0 ? "" : $" ({dbDiff})"));
+            }
 
             EpubMetadata? current;
             try
@@ -164,29 +170,23 @@ public sealed class KoboMetadataCoverSyncService
             }
 
             var coverBytes = ReadLocalCover(book);
-            var embeddedMetadataDiffers = EpubMetadataDiffers(current, book, out var epubDiff);
-            var embeddedCoverDiffers = coverBytes is not null && CoverBytesDiffer(current.CoverImage, coverBytes);
-            var cacheDiffers = false;
-            if (coverBytes is not null && !string.IsNullOrEmpty(imageId))
+            var localCoverUsable = coverBytes is not null && ShouldUseLocalCover(current.CoverImage, coverBytes);
+            if (coverBytes is not null && !localCoverUsable && !CoverBytesDiffer(current.CoverImage, coverBytes))
+                localCoverUsable = true; // identique : rien à changer, pas de dégradation
+            if (coverBytes is not null && !localCoverUsable)
             {
-                try { cacheDiffers = CoverCacheDiffers(device, imageId, coverBytes); }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
-                    or NotSupportedException or InvalidOperationException)
-                {
-                    warnings.Add($"« {book.Title} » : caches de couverture non vérifiables ({ex.Message}).");
-                    cacheDiffers = true;
-                }
+                details.Add("couverture locale moins résolue que celle de l'EPUB — couverture existante conservée");
+                warnings.Add($"« {book.Title} » : couverture locale moins résolue que celle de l'EPUB — couverture existante conservée.");
             }
-
+            var embeddedMetadataDiffers = EpubMetadataDiffers(current, book, out var epubDiff);
+            var embeddedCoverDiffers = localCoverUsable && CoverBytesDiffer(current.CoverImage, coverBytes!);
             var epubDiffers = embeddedMetadataDiffers || embeddedCoverDiffers;
-            var coverDiffers = coverBytes is not null && (embeddedCoverDiffers || cacheDiffers);
+            var coverDiffers = embeddedCoverDiffers;
 
             if (epubDiff.Length > 0)
                 details.Add("EPUB : " + epubDiff);
             if (embeddedCoverDiffers)
-                details.Add("couverture intégrée différente");
-            if (cacheDiffers)
-                details.Add("caches de couverture Kobo différents");
+                details.Add("couverture intégrée différente (locale retenue)");
 
             if (!metadataDiffers && !epubDiffers && !coverDiffers)
                 continue;
@@ -230,10 +230,13 @@ public sealed class KoboMetadataCoverSyncService
         var book = entry.Book;
         var coverBytes = ReadLocalCover(book);
 
-        // 1 — Fichier EPUB de la liseuse : métadonnées OPF + couverture intégrée.
+        // 1 — Fichier EPUB de la liseuse : métadonnées OPF + couverture
+        // intégrée uniquement si elle a été retenue (jamais dégrader avec une
+        // couverture locale moins résolue).
+        var coverToWrite = entry.CoverDiffers ? coverBytes : null;
         if (entry.EpubDiffers)
         {
-            var error = ReplaceDeviceEpub(entry.DeviceFilePath, book, coverBytes);
+            var error = ReplaceDeviceEpub(entry.DeviceFilePath, book, coverToWrite);
             if (error is null)
             {
                 epubUpdated = true;
@@ -319,10 +322,12 @@ public sealed class KoboMetadataCoverSyncService
                 var current = _epubReader.ReadMetadata(item.DestinationPath);
                 var coverBytes = ReadLocalCover(item.Book);
                 var metadataDiffers = EpubMetadataDiffers(current, item.Book, out var diff);
-                var coverDiffers = coverBytes is not null && CoverBytesDiffer(current.CoverImage, coverBytes);
+                var useLocalCover = coverBytes is not null && ShouldUseLocalCover(current.CoverImage, coverBytes);
+                var coverDiffers = useLocalCover && CoverBytesDiffer(current.CoverImage, coverBytes!);
+                var coverToWrite = coverDiffers ? coverBytes : null;
                 if (metadataDiffers || coverDiffers)
                 {
-                    var error = ReplaceNewEpub(item.DestinationPath, item.Book, coverBytes);
+                    var error = ReplaceNewEpub(item.DestinationPath, item.Book, coverToWrite);
                     if (error is null)
                     {
                         epubUpdated = true;
@@ -427,21 +432,51 @@ public sealed class KoboMetadataCoverSyncService
 
     // ---- Caches de couverture Kobo -------------------------------------------
 
-    private bool CoverCacheDiffers(KoboDeviceInfo device, string imageId, byte[] coverBytes)
+    /// <summary>La couverture locale ne remplace celle de l'EPUB que si sa
+    /// résolution (aire en pixels) est au moins égale : les couvertures
+    /// téléchargées de certains fournisseurs sont de petites miniatures
+    /// (ex. 128×198) qui dégraderaient la couverture d'origine haute
+    /// résolution et s'affichent mal (agrandies sur fond noir).</summary>
+    private static bool ShouldUseLocalCover(byte[]? existingCover, byte[] localCover)
     {
-        var files = FindCoverCacheFiles(device, imageId);
-        if (files.Count == 0)
-            return false; // pas de cache à mettre à jour (Nickel le générera à l'import)
-        foreach (var file in files)
+        int localWidth, localHeight;
+        try
         {
-            var existing = File.ReadAllBytes(file);
-            var (width, height) = KoboCoverImageRenderer.ReadDimensions(existing);
-            var grayscale = IsFullScreenCache(file);
-            var rendered = KoboCoverImageRenderer.RenderJpeg(coverBytes, width, height, grayscale);
-            if (!existing.AsSpan().SequenceEqual(rendered))
-                return true;
+            (localWidth, localHeight) = KoboCoverImageRenderer.ReadDimensions(localCover);
         }
-        return false;
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+            or NotSupportedException or InvalidOperationException or ArgumentException or FormatException)
+        {
+            return false;
+        }
+        if (existingCover is null || existingCover.Length == 0)
+            return true;
+        try
+        {
+            var (existingWidth, existingHeight) = KoboCoverImageRenderer.ReadDimensions(existingCover);
+            return (long)localWidth * localHeight >= (long)existingWidth * existingHeight;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+            or NotSupportedException or InvalidOperationException or ArgumentException or FormatException)
+        {
+            return true; // couverture existante illisible : la couverture locale valide la remplace
+        }
+    }
+
+    private static bool SeriesNumberFloatDiffers(Book book, string? deviceFloatText)
+    {
+        if (!KoboContentWriter.CanOverwriteDeviceValue("SeriesNumber", book.VolumeNumber))
+            return false;
+        var normalized = book.VolumeNumber.Trim().Replace(',', '.');
+        if (!double.TryParse(normalized, System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out var desired) ||
+            double.IsNaN(desired) || double.IsInfinity(desired))
+            return false;
+        if (string.IsNullOrWhiteSpace(deviceFloatText))
+            return true;
+        return !double.TryParse(deviceFloatText, System.Globalization.NumberStyles.Float,
+                   System.Globalization.CultureInfo.InvariantCulture, out var current) ||
+               !current.Equals(desired);
     }
 
     private string? UpdateCoverCache(KoboDeviceInfo device, string imageId, byte[] coverBytes, out int updated)
@@ -514,29 +549,45 @@ public sealed class KoboMetadataCoverSyncService
 
     // ---- Base Kobo (lecture seule pour le plan / ImageId) ---------------------
 
-    private Dictionary<string, string> ReadImageIds(KoboDeviceInfo device)
+    private sealed record DeviceAux(string ImageId, string SeriesNumberFloat);
+
+    private Dictionary<string, DeviceAux> ReadDeviceAux(KoboDeviceInfo device)
     {
-        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        var result = new Dictionary<string, DeviceAux>(StringComparer.Ordinal);
         try
         {
             using var connection = _connections.OpenForDiagnostics(device);
+            var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var pragma = connection.CreateCommand())
+            {
+                pragma.CommandText = "PRAGMA table_info(content);";
+                using var reader = pragma.ExecuteReader();
+                while (reader.Read())
+                    columns.Add(reader.GetString(1));
+            }
+            if (!columns.Contains("ContentID"))
+                return result;
+            var imageExpr = columns.Contains("ImageId") ? "ImageId" : "NULL";
+            var floatExpr = columns.Contains("SeriesNumberFloat") ? "SeriesNumberFloat" : "NULL";
             using var command = connection.CreateCommand();
             command.CommandText =
-                "SELECT ContentID, ImageId FROM content WHERE TRIM(COALESCE(ContentType, '')) = '6';";
-            using var reader = command.ExecuteReader();
-            while (reader.Read())
+                $"SELECT ContentID, {imageExpr}, {floatExpr} FROM content " +
+                "WHERE TRIM(COALESCE(ContentType, '')) = '6';";
+            using var rows = command.ExecuteReader();
+            while (rows.Read())
             {
-                var id = reader.IsDBNull(0) ? "" : reader.GetValue(0)?.ToString() ?? "";
-                var imageId = reader.IsDBNull(1) ? "" : reader.GetValue(1)?.ToString() ?? "";
-                if (id.Length > 0 && imageId.Length > 0)
-                    result[id] = imageId;
+                var id = rows.IsDBNull(0) ? "" : rows.GetValue(0)?.ToString() ?? "";
+                var imageId = rows.IsDBNull(1) ? "" : rows.GetValue(1)?.ToString() ?? "";
+                var seriesFloat = rows.IsDBNull(2) ? "" : rows.GetValue(2)?.ToString() ?? "";
+                if (id.Length > 0)
+                    result[id] = new DeviceAux(imageId, seriesFloat);
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
             or Microsoft.Data.Sqlite.SqliteException or KoboDeviceAccessException
             or KoboDeviceDisconnectedException)
         {
-            // ImageId indisponible : les métadonnées/EPUB restent traités, caches ignorés.
+            // Colonnes auxiliaires indisponibles : métadonnées/EPUB traités, caches ignorés.
         }
         return result;
     }
