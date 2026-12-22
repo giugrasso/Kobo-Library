@@ -1,6 +1,7 @@
 using System.IO;
 using System.IO.Compression;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
 using KoboLibrary.Models;
@@ -115,7 +116,14 @@ public sealed class EpubMetadataWriter
                            NewLineHandling = NewLineHandling.None,
                        }))
                     opf.Save(writer);
-                opfBytes = ms.ToArray();
+                // Le sérialiseur choisit parfois le préfixe « opf: » pour les
+                // éléments du namespace OPF dès que xmlns:opf est déclaré (pour
+                // les attributs opf:role/opf:scheme). Nickel attend le format
+                // standard sans préfixe sur ces éléments : on retire « opf: »
+                // des balises uniquement (jamais des attributs).
+                var xml = Encoding.UTF8.GetString(ms.ToArray());
+                xml = Regex.Replace(xml, "<(/?)opf:", "<$1");
+                opfBytes = Encoding.UTF8.GetBytes(xml);
             }
             replacements[opfPath] = opfBytes;
 

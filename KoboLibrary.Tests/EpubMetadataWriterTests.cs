@@ -90,6 +90,12 @@ public class EpubMetadataWriterTests : IDisposable
         Assert.Contains(zip.Entries, e => e.FullName == "OEBPS/chapter.xhtml");
         using var reader = new StreamReader(zip.GetEntry("mimetype")!.Open(), Encoding.ASCII);
         Assert.Equal("application/epub+zip", reader.ReadToEnd());
+        // OPF standard : pas de préfixe opf: sur les éléments (<metadata>, <meta>…).
+        var opfEntry = zip.Entries.First(e => e.FullName.EndsWith(".opf", StringComparison.OrdinalIgnoreCase));
+        using var opfReader = new StreamReader(opfEntry.Open(), Encoding.UTF8);
+        var opfText = opfReader.ReadToEnd();
+        Assert.DoesNotContain("<opf:", opfText);
+        Assert.Contains("<metadata", opfText);
     }
 
     [Fact]

@@ -167,6 +167,22 @@ depuis leur dossier de sauvegarde.
   17 livres ; laisser l'import Nickel se terminer complètement avant de
   rebrancher. Suite : **360 tests réussis / 360**.
 
+## Correction OPF (22/12/2026, troisième essai)
+
+- Le sérialiseur XML produisait `<opf:metadata>` / `<opf:meta>` quand
+  `xmlns:opf` était déclaré sur `<metadata>` (attributs `opf:role`, `opf:scheme`).
+  Nickel n'a pas indexé le livre factice et a supprimé ses caches : l'OPF est
+  désormais normalisé (retrait du préfixe `opf:` des **balises** uniquement :
+  `<metadata>`, `<meta>`, `<manifest>`… restent dans le namespace OPF par
+  héritage du namespace par défaut). Test ajouté : aucun `<opf:` dans l'OPF
+  réécrit.
+- Les 17 EPUB de la liseuse ont été réécrits avec l'OPF normalisé (couvertures
+  d'origine conservées, caches valides restaurés) et le livre factice a été
+  reconstruit à partir d'un vrai EPUB Calibre valide (backup de `La psy.epub`)
+  réécrit par `EpubMetadataWriter` (titre `ZZ Test KoboLibrary`, auteur
+  `Auteur Factice`, série `Série Factice` n° 2, couverture rayée 600×900).
+  Vérification : 0 OPF avec préfixe `opf:` restant.
+
 ## Limites et risques résiduels
 
 - `KoboReplacementWriter` reste le writer de remplacement contrôlé : les
