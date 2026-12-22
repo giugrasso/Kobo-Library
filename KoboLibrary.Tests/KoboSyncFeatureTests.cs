@@ -102,6 +102,10 @@ public class KoboSyncFeatureTests : IDisposable
         Assert.Equal("KoboLibrary", KoboPlacement.LibraryFolder);
         Assert.Equal("Auteur- Test", KoboPlacement.SanitizeSegment("Auteur: Test"));
         Assert.Equal("Livre", KoboPlacement.SanitizeSegment("Livre.  ")); // points/espaces de fin retirés
+        // Noms réservés Windows (même sur FAT32 côté Windows) : préfixés.
+        Assert.Equal("_CON", KoboPlacement.SanitizeSegment("CON"));
+        Assert.Equal("_nul.epub", KoboPlacement.SanitizeSegment("nul.epub"));
+        Assert.Equal("_com1", KoboPlacement.SanitizeSegment("com1"));
 
         var avecSerie = Local("Le Livre", "Auteur & Co", series: "Saga: Tome", fileName: "livre.epub");
         var sansSerie = Local("Seul", "Auteur", fileName: "seul.kepub.epub");

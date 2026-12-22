@@ -18,6 +18,22 @@ public sealed class EpubService
     private static readonly XNamespace DcNs = "http://purl.org/dc/elements/1.1/";
     private static readonly XNamespace OpfNs = "http://www.idpf.org/2007/opf";
 
+    /// <summary>Plafond de la couverture extraite (16 Mo) : au-delà, la
+    /// couverture est ignorée plutôt que de charger un fichier aberrant en
+    /// mémoire.</summary>
+    private const int MaxCoverBytes = 16 * 1024 * 1024;
+
+    // DTD interdite (anti « billion laughs ») et résolveur désactivé.
+    private static readonly XmlReaderSettings SafeXmlSettings = new()
+    {
+        DtdProcessing = DtdProcessing.Prohibit,
+        XmlResolver = null,
+        IgnoreComments = true,
+    };
+
+    private static XDocument LoadXml(Stream stream) =>
+        XDocument.Load(XmlReader.Create(stream, SafeXmlSettings));
+
     public EpubMetadata ReadMetadata(string epubPath)
     {
         if (!File.Exists(epubPath))
@@ -41,7 +57,8 @@ public sealed class EpubService
             XDocument opfDocument;
             try
             {
-                opfDocument = XDocument.Load(opfEntry.Open());
+                using var opfStream = opfEntry.Open();
+                opfDocument = LoadXml(opfStream);
             }
             catch (XmlException ex)
             {
@@ -53,6 +70,20 @@ public sealed class EpubService
         }
     }
 
+    private static byte[]? ReadLimited(Stream stream, int maxBytes)
+    {
+        using var memory = new MemoryStream();
+        var buffer = new byte[81920];
+        int read;
+        while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            if (memory.Length + read > maxBytes)
+                return null; // au-delà du plafond : ressource ignorée
+            memory.Write(buffer, 0, read);
+        }
+        return memory.ToArray();
+    }
+
     private static ZipArchiveEntry ResolveOpfEntry(ZipArchive archive, string epubPath)
     {
         var containerEntry = FindEntry(archive, "META-INF/container.xml")
@@ -62,7 +93,8 @@ public sealed class EpubService
         XDocument container;
         try
         {
-            container = XDocument.Load(containerEntry.Open());
+            using var containerStream = containerEntry.Open();
+            container = LoadXml(containerStream);
         }
         catch (XmlException ex)
         {
@@ -133,9 +165,7 @@ public sealed class EpubService
                     if (entry is not null)
                     {
                         using var stream = entry.Open();
-                        using var memory = new MemoryStream();
-                        stream.CopyTo(memory);
-                        coverImage = memory.ToArray();
+                        coverImage = ReadLimited(stream, MaxCoverBytes);
                         coverMimeType = coverItem.Attribute("media-type")?.Value;
                     }
                 }

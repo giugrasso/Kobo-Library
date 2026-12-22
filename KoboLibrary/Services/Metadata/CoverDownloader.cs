@@ -19,9 +19,13 @@ public sealed class CoverDownloader
     /// <summary>Plafond de taille d'une image de couverture (10 Mo).</summary>
     public const long MaxImageBytes = 10 * 1024 * 1024;
 
+    // Client statique partagé (comme les fournisseurs) : un HttpClient par
+    // fenêtre de recherche n'était jamais disposé et accumulait les sockets.
+    private static readonly HttpClient SharedHttp = CreateHttp();
+
     private readonly HttpClient _http;
 
-    public CoverDownloader() => _http = CreateHttp();
+    public CoverDownloader() => _http = SharedHttp;
 
     /// <summary>Constructeur de test : injecte le handler HTTP (aucun réseau).</summary>
     internal CoverDownloader(HttpMessageHandler handler) =>

@@ -161,6 +161,34 @@ public class KoboWriteTests : IDisposable
     }
 
     [Fact]
+    public void ValeurLocaleVideOuPlaceholderNEffaceJamaisLaLiseuse()
+    {
+        using var builder = new KoboDatabaseBuilder();
+        builder.AddBook("g1", "Titre liseuse", "Auteur liseuse",
+            series: "Série liseuse", seriesNumber: "2");
+        var device = builder.Build();
+        var (writer, journal, _) = CreateWriter(CreateLibrary());
+
+        var book = new Book
+        {
+            Title = "Titre liseuse",
+            Author = Book.PlaceholderAuthor,
+            Series = "",
+            VolumeNumber = "   ",
+            KoboContentId = "g1",
+        };
+
+        var outcome = writer.PushMetadata(book, device);
+
+        Assert.True(outcome.Success, outcome.Message);
+        Assert.Empty(outcome.ModifiedColumns);
+        Assert.Equal("Auteur liseuse", ReadDeviceValue(device.DatabasePath, "Attribution", "g1"));
+        Assert.Equal("Série liseuse", ReadDeviceValue(device.DatabasePath, "Series", "g1"));
+        Assert.Equal("2", ReadDeviceValue(device.DatabasePath, "SeriesNumber", "g1"));
+        Assert.Empty(journal.GetEntries("g1"));
+    }
+
+    [Fact]
     public void ModificationDauteurEcriteSeule()
     {
         using var builder = new KoboDatabaseBuilder();

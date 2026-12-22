@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 using KoboLibrary.Services.Metadata;
 using Xunit;
@@ -6,6 +7,21 @@ namespace KoboLibrary.Tests;
 
 public class OpenLibraryProviderTests
 {
+    [Fact]
+    public void DescribeHttpError_RetourneDesMessagesFrancais()
+    {
+        var tooMany = OpenLibraryProvider.DescribeHttpError(HttpStatusCode.TooManyRequests);
+        Assert.Contains("429", tooMany);
+        Assert.Contains("Open Library", tooMany);
+
+        var server = OpenLibraryProvider.DescribeHttpError(HttpStatusCode.InternalServerError);
+        Assert.Contains("500", server);
+        Assert.Contains("serveur Open Library", server);
+
+        // Jamais le message anglais brut de EnsureSuccessStatusCode.
+        Assert.DoesNotContain("Response status code", server);
+    }
+
     private const string FullResponse = """
         {
           "numFound": 2,

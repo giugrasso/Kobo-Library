@@ -67,12 +67,22 @@ public sealed class LibraryService
         var index = 2;
 
         // Ne jamais écraser un ouvrage existant : renommage automatique.
-        while (File.Exists(destination))
+        // File.Copy(overwrite:false) rend le choix atomique : si un autre
+        // import a créé le fichier entre-temps, on passe au nom suivant au
+        // lieu de l'écraser silencieusement.
+        while (true)
         {
-            destination = Path.Combine(LibraryRoot, $"{name} ({index++}){extension}");
+            try
+            {
+                File.Copy(sourcePath, destination, overwrite: false);
+                break;
+            }
+            catch (IOException) when (File.Exists(destination))
+            {
+                destination = Path.Combine(LibraryRoot, $"{name} ({index++}){extension}");
+            }
         }
 
-        File.Copy(sourcePath, destination);
         return new ImportedEpub(destination, contentHash);
     }
 
@@ -117,6 +127,11 @@ public sealed class LibraryService
         var baseName = Path.GetFileNameWithoutExtension(epubFilePath);
         var extension = ExtensionFromMimeType(coverMimeType);
         var destination = Path.Combine(CoversRoot, baseName + extension);
+        // Ne jamais écraser une couverture existante (même renommage «  (2) »
+        // que SaveDownloadedCover et l'import EPUB).
+        var index = 2;
+        while (File.Exists(destination))
+            destination = Path.Combine(CoversRoot, $"{baseName} ({index++}){extension}");
         File.WriteAllBytes(destination, coverData);
         return destination;
     }

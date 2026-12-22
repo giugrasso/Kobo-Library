@@ -123,6 +123,22 @@ public class LibraryServiceTests : IDisposable
     }
 
     [Fact]
+    public void SaveCoverNeJamaisEcraserRenommeAutomatiquement()
+    {
+        var service = CreateService();
+        var epubPath = Path.Combine(service.LibraryRoot, "livre.epub");
+        File.WriteAllBytes(epubPath, [1]);
+
+        var first = service.SaveCover(epubPath, [1, 2], "image/png");
+        var second = service.SaveCover(epubPath, [3, 4], "image/png");
+
+        Assert.Equal(Path.Combine(service.CoversRoot, "livre.png"), first);
+        Assert.Equal(Path.Combine(service.CoversRoot, "livre (2).png"), second);
+        Assert.Equal(new byte[] { 1, 2 }, File.ReadAllBytes(first!));
+        Assert.Equal(new byte[] { 3, 4 }, File.ReadAllBytes(second!));
+    }
+
+    [Fact]
     public void SaveCoverSansDonneesRetourneNull()
     {
         var service = CreateService();

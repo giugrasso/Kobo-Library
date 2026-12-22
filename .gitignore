@@ -59,3 +59,14 @@ nunit-*.xml
 # EPUB samples for local testing (kept out of Git; README.md is the only tracked file)
 Samples/*
 !Samples/README.md
+
+# Bases locales et sauvegardes : contiennent la clé API Google Books en clair
+# et/ou des données personnelles de lecture — ne doivent jamais être suivies.
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+KoboBackups/

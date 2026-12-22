@@ -1,3 +1,4 @@
+using System.IO;
 using System.Windows;
 using KoboLibrary.Converters;
 using KoboLibrary.Data;
@@ -86,23 +87,31 @@ public partial class BookDetailWindow : Window
 
         if (!string.IsNullOrEmpty(book.KoboContentId))
         {
-            var repository = new KoboSyncRepository(new LibraryDatabase(_library.DatabasePath));
-
-            var state = repository.GetReadingStates()
-                .FirstOrDefault(s => s.ContentId == book.KoboContentId);
-            if (state is not null)
+            try
             {
-                lines.Add($"Progression sur la liseuse : {state.PercentRead} %");
-                if (!string.IsNullOrEmpty(state.DateLastRead))
-                    lines.Add($"Dernière lecture : {state.DateLastRead}");
-                if (state.TimeSpentReading > 0)
-                    lines.Add($"Temps de lecture : {FormatDuration(state.TimeSpentReading)}");
-            }
+                var repository = new KoboSyncRepository(new LibraryDatabase(_library.DatabasePath));
 
-            var annotations = repository.GetAnnotations()
-                .Count(a => a.ContentId == book.KoboContentId);
-            if (annotations > 0)
-                lines.Add($"Annotations importées : {annotations}");
+                var state = repository.GetReadingState(book.KoboContentId);
+                if (state is not null)
+                {
+                    lines.Add($"Progression sur la liseuse : {state.PercentRead} %");
+                    if (!string.IsNullOrEmpty(state.DateLastRead))
+                        lines.Add($"Dernière lecture : {state.DateLastRead}");
+                    if (state.TimeSpentReading > 0)
+                        lines.Add($"Temps de lecture : {FormatDuration(state.TimeSpentReading)}");
+                }
+
+                var annotations = repository.GetAnnotations()
+                    .Count(a => a.ContentId == book.KoboContentId);
+                if (annotations > 0)
+                    lines.Add($"Annotations importées : {annotations}");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                or Microsoft.Data.Sqlite.SqliteException)
+            {
+                // Base locale verrouillée/illisible : la fiche reste ouvrable.
+                lines.Add($"Données Kobo indisponibles : {ex.Message}");
+            }
         }
 
         KoboInfoText.Text = string.Join("\n", lines);

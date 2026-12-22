@@ -79,6 +79,25 @@ public class EpubImportServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task ImportConcurrentDeuxInstances_MemeContenu_UnSeulLivre()
+    {
+        // Import manuel et watcher utilisent chacun leur instance : le
+        // sémaphore partagé doit sérialiser la détection de doublons.
+        var service = CreateService();
+        var file = WriteEpub("concurrent.epub", EpubBuilder.BuildBook("Concurrent", "uid-concurrent"));
+        var first = new EpubImportService(service);
+        var second = new EpubImportService(service);
+
+        var reports = await Task.WhenAll(
+            first.ImportFilesAsync([file]),
+            second.ImportFilesAsync([file]));
+
+        Assert.Single(service.Books.GetAll());
+        Assert.Equal(1, reports.Sum(r => r.Books.Count));
+        Assert.Equal(1, reports.Sum(r => r.Ignored.Count));
+    }
+
+    [Fact]
     public void ImportFiles_MemeContenuDeuxFois_IgnoreLeDoublon()
     {
         var service = CreateService();

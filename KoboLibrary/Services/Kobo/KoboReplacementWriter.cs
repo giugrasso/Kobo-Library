@@ -1053,6 +1053,10 @@ public sealed class KoboReplacementWriter : IKoboReplacementWriter
         {
             if (!desired.TryGetValue(column, out var newValue))
                 continue;
+            // Une valeur locale vide/placeholder n'efface jamais une valeur de
+            // la liseuse (même garde que KoboContentWriter et le plan).
+            if (!KoboContentWriter.CanOverwriteDeviceValue(column, newValue))
+                continue;
             var oldValue = row.Get(column);
             if (!string.Equals(oldValue, newValue, StringComparison.Ordinal))
                 changes.Add(new ColumnChange(column, oldValue, newValue));

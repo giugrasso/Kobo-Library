@@ -35,6 +35,7 @@ public partial class KoboSyncWindow : Window
     private KoboDeviceInfo? _lastSyncedDevice;
     private string _lastDiagnosticReport = "";
     private bool _busy;
+    private int _summaryGeneration;
     private const int MaxTechnicalDisplay = 300;
 
     /// <summary>Le résultat de la dernière opération est à rafraîchir côté
@@ -169,7 +170,14 @@ public partial class KoboSyncWindow : Window
                 "Liseuse introuvable", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
-        await RunSyncAsync(device);
+        try
+        {
+            await RunSyncAsync(device);
+        }
+        catch (Exception ex)
+        {
+            ShowUnexpectedError("le diagnostic", ex);
+        }
     }
 
     private async Task RunSyncAsync(KoboDeviceInfo device)
@@ -191,8 +199,24 @@ public partial class KoboSyncWindow : Window
             SetBusy(false);
         }
 
-        RefreshHistory();
-        SyncCompleted?.Invoke();
+        try
+        {
+            RefreshHistory();
+            SyncCompleted?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            ShowUnexpectedError("le rafraîchissement", ex);
+        }
+    }
+
+    /// <summary>Affiche une erreur inattendue en français (jamais d'exception
+    /// non gérée depuis un handler async void → pas de crash du dispatcher).</summary>
+    private void ShowUnexpectedError(string context, Exception ex)
+    {
+        MessageBox.Show(this,
+            $"Erreur inattendue pendant {context} :\n{ex.Message}",
+            "Gestion de la liseuse Kobo", MessageBoxButton.OK, MessageBoxImage.Error);
     }
 
     private void ShowSyncResult(KoboSyncResult result)
@@ -336,52 +360,86 @@ public partial class KoboSyncWindow : Window
 
     // ---- Synchronisation physique (envoi de fichiers, lecture seule) --------
 
-    private KoboPlacementPlan BuildPlan(IReadOnlyList<Book> books)
-    {
-        var device = (KoboDeviceInfo)DeviceCombo.SelectedItem;
-        return _sync.BuildSyncPlan(books, _lastCatalog, device);
-    }
+    private KoboPlacementPlan BuildPlan(IReadOnlyList<Book> books, KoboCatalogReadResult catalog, KoboDeviceInfo device)
+        => _sync.BuildSyncPlan(books, catalog, device);
 
-    private void RefreshSyncSummary()
+    /// <summary>Résumé de synchronisation : le plan (empreintes SHA-256 et
+    /// structurelles de tous les livres locaux et fichiers de la liseuse) est
+    /// calculé HORS thread UI — sur une collection USB, le calcul synchrone
+    /// gelait la fenêtre plusieurs secondes. Une génération invalide les
+    /// résultats devenus périmés (changement de liseuse ou de catalogue).</summary>
+    private async void RefreshSyncSummary()
     {
-        if (DeviceCombo.SelectedItem is not KoboDeviceInfo)
+        var generation = ++_summaryGeneration;
+        if (DeviceCombo.SelectedItem is not KoboDeviceInfo device)
         {
             SyncSummaryText.Text =
                 $"Sélection : {_selectedBooks.Count} livre(s). Aucune liseuse détectée — synchronisation indisponible.";
             return;
         }
-        var localBooks = _library.Books.GetAll();
-        if (_lastCatalog is null)
-        {
-            SyncSummaryText.Text =
-                $"Livres locaux : {localBooks.Count} · Sélection : {_selectedBooks.Count} livre(s). " +
-                "Catalogue physique de la liseuse non chargé — lancez « Diagnostic + import » puis choisissez une synchronisation.";
-            return;
-        }
         var catalog = _lastCatalog;
-        var plan = BuildPlan(localBooks);
-        var indexedPhysicalCount = catalog.MatchedBooks
-            .Select(m => Path.GetFullPath(m.PhysicalBook.FullPath))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Count();
-        SyncSummaryText.Text =
-            $"Livres locaux : {localBooks.Count} · Livres physiquement présents sur la Kobo : {catalog.PhysicalCount} " +
-            $"(fichiers réels hors .kobo ; indexés dans la base Kobo / reconnus Nickel : {indexedPhysicalCount} · " +
-            $"non indexés, intégration Nickel non encore constatée : {catalog.UnindexedCount})\n" +
-            $"Nouveaux livres à envoyer : {plan.NewCount} · Livres déjà présents : {plan.AlreadyPresentCount} " +
-            $"(identiques binaire {plan.AlreadyPresentBinaryCount}, contenu identique {plan.AlreadyPresentStructuralCount}) · " +
-            $"Livres probablement identiques : {plan.ProbableMatchCount} · Conflits : {plan.ConflictCount} · " +
-            $"Ambigus : {plan.AmbiguousCount} · Impossibles : {plan.ImpossibleCount} · Sélection : {_selectedBooks.Count} livre(s)\n" +
-            $"Entrées SQL sans fichier physique (orphelines : {catalog.OrphanedCount}, distantes : {catalog.RemoteCount}) : " +
-            "jamais comptées comme livres physiques et jamais bloquantes pour l'envoi. Seuls les nouveaux livres sont copiés ; " +
-            "les livres déjà présents restent à leur emplacement actuel (aucun déplacement, aucune suppression, aucune écriture dans KoboReader.sqlite).";
+        var selectedCount = _selectedBooks.Count;
+        try
+        {
+            var text = await Task.Run(() =>
+            {
+                var localBooks = _library.Books.GetAll();
+                if (catalog is null)
+                {
+                    return $"Livres locaux : {localBooks.Count} · Sélection : {selectedCount} livre(s). " +
+                           "Catalogue physique de la liseuse non chargé — lancez « Diagnostic + import » puis choisissez une synchronisation.";
+                }
+                var plan = BuildPlan(localBooks, catalog, device);
+                var indexedPhysicalCount = catalog.MatchedBooks
+                    .Select(m => Path.GetFullPath(m.PhysicalBook.FullPath))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Count();
+                return
+                    $"Livres locaux : {localBooks.Count} · Livres physiquement présents sur la Kobo : {catalog.PhysicalCount} " +
+                    $"(fichiers réels hors .kobo ; indexés dans la base Kobo / reconnus Nickel : {indexedPhysicalCount} · " +
+                    $"non indexés, intégration Nickel non encore constatée : {catalog.UnindexedCount})\n" +
+                    $"Nouveaux livres à envoyer : {plan.NewCount} · Livres déjà présents : {plan.AlreadyPresentCount} " +
+                    $"(identiques binaire {plan.AlreadyPresentBinaryCount}, contenu identique {plan.AlreadyPresentStructuralCount}) · " +
+                    $"Livres probablement identiques : {plan.ProbableMatchCount} · Conflits : {plan.ConflictCount} · " +
+                    $"Ambigus : {plan.AmbiguousCount} · Impossibles : {plan.ImpossibleCount} · Sélection : {selectedCount} livre(s)\n" +
+                    $"Entrées SQL sans fichier physique (orphelines : {catalog.OrphanedCount}, distantes : {catalog.RemoteCount}) : " +
+                    "jamais comptées comme livres physiques et jamais bloquantes pour l'envoi. Seuls les nouveaux livres sont copiés ; " +
+                    "les livres déjà présents restent à leur emplacement actuel (aucun déplacement, aucune suppression, aucune écriture dans KoboReader.sqlite).";
+            });
+            if (generation != _summaryGeneration)
+                return; // un rafraîchissement plus récent a pris le relais
+            SyncSummaryText.Text = text;
+        }
+        catch (Exception ex)
+        {
+            if (generation == _summaryGeneration)
+                SyncSummaryText.Text = $"Résumé de synchronisation indisponible : {ex.Message}";
+        }
     }
 
     private async void SyncSelectionButton_Click(object sender, RoutedEventArgs e)
-        => await RunFileSyncAsync(_selectedBooks.ToList());
+    {
+        try
+        {
+            await RunFileSyncAsync(_selectedBooks.ToList());
+        }
+        catch (Exception ex)
+        {
+            ShowUnexpectedError("la synchronisation", ex);
+        }
+    }
 
     private async void SyncAllButton_Click(object sender, RoutedEventArgs e)
-        => await RunFileSyncAsync(_library.Books.GetAll().ToList());
+    {
+        try
+        {
+            await RunFileSyncAsync(_library.Books.GetAll().ToList());
+        }
+        catch (Exception ex)
+        {
+            ShowUnexpectedError("la synchronisation", ex);
+        }
+    }
 
     private async Task RunFileSyncAsync(List<Book> books)
     {
@@ -401,6 +459,7 @@ public partial class KoboSyncWindow : Window
         // Relecture indépendante systématique juste avant de construire le plan :
         // après copie ou reconnexion USB, aucune ancienne lecture n'est réutilisée.
         SetBusy(true);
+        KoboPlacementPlan plan;
         try
         {
             var refresh = await Task.Run(() => _sync.RunReadOnlySync(device));
@@ -417,13 +476,23 @@ public partial class KoboSyncWindow : Window
                     "Synchronisation", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
+            // Plan (empreintes de tous les livres locaux et fichiers de la
+            // liseuse) hors thread UI : sur USB, le calcul synchrone gelait la fenêtre.
+            var catalog = refresh.Catalog;
+            plan = await Task.Run(() => _sync.BuildSyncPlan(books, catalog, device));
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this,
+                $"Échec inattendu de la synchronisation :\n{ex.Message}",
+                "Synchronisation", MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
         }
         finally
         {
             SetBusy(false);
         }
 
-        var plan = BuildPlan(books);
         SyncResultText.Text = "";
         SyncProgressBar.Value = 0;
 
@@ -1148,35 +1217,45 @@ public partial class KoboSyncWindow : Window
 
     private void RefreshHistory()
     {
-        var database = new LibraryDatabase(_library.DatabasePath);
-        var history = new KoboSyncHistoryService(database);
-
-        HistoryList.Items.Clear();
-        var entries = history.GetRecent(50);
-        HistoryEmptyText.Visibility = entries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        foreach (var entry in entries)
+        try
         {
-            var symbol = entry.Status switch
-            {
-                "success" => "✓",
-                "warning" => "⚠",
-                _ => "✗",
-            };
-            var color = entry.Status switch
-            {
-                "success" => "#82C99D",
-                "warning" => "#E5C07B",
-                _ => "#E58A8A",
-            };
+            var database = new LibraryDatabase(_library.DatabasePath);
+            var history = new KoboSyncHistoryService(database);
 
-            HistoryList.Items.Add(new TextBlock
+            HistoryList.Items.Clear();
+            var entries = history.GetRecent(50);
+            HistoryEmptyText.Visibility = entries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            foreach (var entry in entries)
             {
-                Text = $"{symbol}  {FormatDate(entry.FinishedAt)}  ·  {entry.Mode}  ·  {entry.DeviceLabel}\n      {entry.Details}",
-                FontSize = 11,
-                Foreground = CreateBrush(color),
-                TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(0, 0, 0, 8),
-            });
+                var symbol = entry.Status switch
+                {
+                    "success" => "✓",
+                    "warning" => "⚠",
+                    _ => "✗",
+                };
+                var color = entry.Status switch
+                {
+                    "success" => "#82C99D",
+                    "warning" => "#E5C07B",
+                    _ => "#E58A8A",
+                };
+
+                HistoryList.Items.Add(new TextBlock
+                {
+                    Text = $"{symbol}  {FormatDate(entry.FinishedAt)}  ·  {entry.Mode}  ·  {entry.DeviceLabel}\n      {entry.Details}",
+                    FontSize = 11,
+                    Foreground = CreateBrush(color),
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 0, 0, 8),
+                });
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+            or Microsoft.Data.Sqlite.SqliteException)
+        {
+            HistoryList.Items.Clear();
+            HistoryEmptyText.Text = $"Historique indisponible : {ex.Message}";
+            HistoryEmptyText.Visibility = Visibility.Visible;
         }
     }
 

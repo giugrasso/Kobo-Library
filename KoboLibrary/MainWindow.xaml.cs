@@ -271,7 +271,7 @@ public partial class MainWindow : Window
     private void StartFolderWatch(string folder)
     {
         _folderWatcher?.Dispose();
-        _folderWatcher = new EpubFolderWatcher(_library, _epub);
+        _folderWatcher = new EpubFolderWatcher(_library, _epub, importService: _import);
 
         // Les événements du watcher viennent de threads d'arrière-plan.
         _folderWatcher.BookImported += book => Dispatcher.BeginInvoke(() =>
@@ -513,21 +513,32 @@ public partial class MainWindow : Window
         var window = new KoboSyncWindow(_library, _selectedBooks.ToList()) { Owner = this };
         window.SyncCompleted += ReloadBooksFromLibrary;
         window.ShowDialog();
-        ReloadBooksFromLibrary();
         UpdateDeviceStatus();
     }
 
     /// <summary>Recharge les ouvrages depuis la base persistée — après une
-    /// synchronisation Kobo, les badges et liens sont posés en base.</summary>
+    /// synchronisation Kobo, les badges et liens sont posés en base. Protégé :
+    /// appelé depuis l'événement SyncCompleted d'une autre fenêtre, une erreur
+    /// SQLite ne doit pas remonter comme exception non gérée du dispatcher.</summary>
     private void ReloadBooksFromLibrary()
     {
-        _selectedBooks.Clear();
-        _selectionAnchor = null;
-        _books.Clear();
-        foreach (var book in _library.Books.GetAll())
-            _books.Add(book);
-        ApplyReadingStates();
-        RefreshView();
+        try
+        {
+            _selectedBooks.Clear();
+            _selectionAnchor = null;
+            _books.Clear();
+            foreach (var book in _library.Books.GetAll())
+                _books.Add(book);
+            ApplyReadingStates();
+            RefreshView();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+            or Microsoft.Data.Sqlite.SqliteException)
+        {
+            MessageBox.Show(this,
+                $"Impossible de recharger la bibliothèque :\n{ex.Message}",
+                "Erreur de chargement", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
     }
 
     /// <summary>Met à jour le panneau « LISEUSE » de la sidebar : détection

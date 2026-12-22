@@ -119,6 +119,10 @@ public sealed class KoboBackupService
         // contrat « ne lève jamais » couvre aussi un dossier non créable).
         var finalPath = UniqueBackupPath();
         var tempPath = finalPath + ".part-" + Guid.NewGuid().ToString("N");
+        // Vrai seulement après le File.Move réussi : tant que le fichier
+        // définitif n'est pas le nôtre, un échec ne doit jamais le supprimer
+        // (création concurrente dans la même seconde → sauvegarde d'un autre).
+        var finalMoved = false;
 
         try
         {
@@ -139,6 +143,7 @@ public sealed class KoboBackupService
 
             _connections.EnsureDevicePresent(device);
             File.Move(tempPath, finalPath);
+            finalMoved = true;
 
             // Vérification de la copie elle-même (ReadWrite sans écriture : ne
             // laisse aucun sidecar) : intégrité + table content lisible +
@@ -166,7 +171,7 @@ public sealed class KoboBackupService
 
             if (!verifiedOk)
             {
-                DeleteOwnFiles(tempPath, finalPath);
+                DeleteOwnFiles(tempPath, finalMoved ? finalPath : null);
                 return new KoboBackupResult(false, null, false,
                     $"Sauvegarde non vérifiée (intégrité : {integrityMessage}) — abandonnée, aucune sauvegarde existante n'a été touchée.");
             }
@@ -188,7 +193,7 @@ public sealed class KoboBackupService
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                DeleteOwnFiles(tempPath, finalPath);
+                DeleteOwnFiles(tempPath, finalMoved ? finalPath : null);
                 return new KoboBackupResult(false, null, false,
                     $"Copie créée mais manifeste impossible à écrire — sauvegarde non retenue : {ex.Message}");
             }
@@ -200,23 +205,23 @@ public sealed class KoboBackupService
         }
         catch (KoboDeviceDisconnectedException ex)
         {
-            DeleteOwnFiles(tempPath, finalPath);
+            DeleteOwnFiles(tempPath, finalMoved ? finalPath : null);
             return new KoboBackupResult(false, null, false, $"Liseuse déconnectée pendant la sauvegarde : {ex.Message}");
         }
         catch (KoboDeviceAccessException ex)
         {
-            DeleteOwnFiles(tempPath, finalPath);
+            DeleteOwnFiles(tempPath, finalMoved ? finalPath : null);
             return new KoboBackupResult(false, null, false,
                 $"Aucun snapshot fiable possible — sauvegarde interrompue : {ex.Message}");
         }
         catch (IOException ex)
         {
-            DeleteOwnFiles(tempPath, finalPath);
+            DeleteOwnFiles(tempPath, finalMoved ? finalPath : null);
             return new KoboBackupResult(false, null, false, $"Échec de sauvegarde (E/S) : {ex.Message}");
         }
         catch (SqliteException ex)
         {
-            DeleteOwnFiles(tempPath, finalPath);
+            DeleteOwnFiles(tempPath, finalMoved ? finalPath : null);
             return new KoboBackupResult(false, null, false, $"Échec de sauvegarde (SQLite) : {ex.Message}");
         }
     }
@@ -595,16 +600,19 @@ public sealed class KoboBackupService
         }
     }
 
-    /// <summary>Nom daté unique — n'écrase jamais une sauvegarde existante.</summary>
+    /// <summary>Nom daté unique — n'écrase jamais une sauvegarde existante.
+    /// Millisecondes incluses pour limiter les collisions entre appels
+    /// rapprochés ; la protection contre l'écrasement reste File.Move sans
+    /// overwrite (finalMoved).</summary>
     private string UniqueBackupPath()
     {
         var candidate = Path.Combine(BackupFolder,
-            $"KoboReader-{DateTime.UtcNow:yyyyMMdd-HHmmss}.sqlite");
+            $"KoboReader-{DateTime.UtcNow:yyyyMMdd-HHmmss-fff}.sqlite");
         var suffix = 2;
         while (File.Exists(candidate))
         {
             candidate = Path.Combine(BackupFolder,
-                $"KoboReader-{DateTime.UtcNow:yyyyMMdd-HHmmss} ({suffix}).sqlite");
+                $"KoboReader-{DateTime.UtcNow:yyyyMMdd-HHmmss-fff} ({suffix}).sqlite");
             suffix++;
         }
         return candidate;
@@ -612,15 +620,23 @@ public sealed class KoboBackupService
 
     /// <summary>Supprime UNIQUEMENT les fichiers que cette méthode vient de
     /// créer (copie non vérifiée, temporaire, manifeste orphelin) — jamais une
-    /// sauvegarde antérieure.</summary>
-    private static void DeleteOwnFiles(string tempPath, string finalPath)
+    /// sauvegarde antérieure. <paramref name="finalPath"/> est null tant que le
+    /// fichier définitif n'a pas été créé par cet appel.</summary>
+    private static void DeleteOwnFiles(string tempPath, string? finalPath)
     {
-        foreach (var path in new[]
-                 {
-                     tempPath, tempPath + "-wal", tempPath + "-shm", tempPath + "-journal",
-                     finalPath, finalPath + "-wal", finalPath + "-shm", finalPath + "-journal",
-                     ManifestPathFor(finalPath),
-                 })
+        var paths = new List<string>
+        {
+            tempPath, tempPath + "-wal", tempPath + "-shm", tempPath + "-journal",
+        };
+        if (finalPath is not null)
+        {
+            paths.Add(finalPath);
+            paths.Add(finalPath + "-wal");
+            paths.Add(finalPath + "-shm");
+            paths.Add(finalPath + "-journal");
+            paths.Add(ManifestPathFor(finalPath));
+        }
+        foreach (var path in paths)
             DeleteIfOwn(path);
     }
 

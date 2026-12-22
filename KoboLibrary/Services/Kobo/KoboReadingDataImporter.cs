@@ -209,7 +209,7 @@ public sealed class KoboReadingDataImporter
                    {Col("ParagraphBookmarked", "ParagraphDummy")},
                    {Col("BookmarkWordOffset", "WordDummy")}
             FROM content
-            WHERE ContentType = 6;
+            WHERE TRIM(COALESCE(ContentType, '')) = '6';
             """;
 
         using var command = connection.CreateCommand();

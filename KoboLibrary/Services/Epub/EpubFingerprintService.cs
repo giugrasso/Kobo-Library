@@ -4,6 +4,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Xml;
 using System.Xml.Linq;
 
 namespace KoboLibrary.Services.Epub;
@@ -47,6 +48,17 @@ public sealed class EpubFingerprintService
         "iTunesMetadata.plist",
     ];
 
+    // Plafond de capture mémoire pour l'extraction du texte d'un chapitre
+    // (16 Mo). Le hachage de la ressource, lui, est fait en flux sans
+    // charger le contenu en mémoire : un EPUB aberrant ne provoque plus d'OOM.
+    private const int MaxChapterCaptureBytes = 16 * 1024 * 1024;
+
+    private static readonly XmlReaderSettings SafeXmlSettings = new()
+    {
+        DtdProcessing = DtdProcessing.Prohibit,
+        XmlResolver = null,
+    };
+
     public EpubFingerprint Compute(string epubPath)
     {
         if (string.IsNullOrWhiteSpace(epubPath) || !File.Exists(epubPath))
@@ -79,13 +91,12 @@ public sealed class EpubFingerprintService
                     entry.FullName.EndsWith("\\", StringComparison.Ordinal))
                     continue;
 
+                var isChapter = IsChapter(path);
                 using var entryStream = entry.Open();
-                using var memory = new MemoryStream();
-                entryStream.CopyTo(memory);
-                var data = memory.ToArray();
-                resources.Add((path, Hex(SHA256.HashData(data))));
+                var (resourceHash, data) = HashEntry(entryStream, capture: isChapter, MaxChapterCaptureBytes);
+                resources.Add((path, resourceHash));
 
-                if (IsChapter(path))
+                if (isChapter && data is not null)
                 {
                     var text = ExtractNormalizedText(data);
                     chapters.Add((path, Hex(SHA256.HashData(Encoding.UTF8.GetBytes(text)))));
@@ -121,6 +132,36 @@ public sealed class EpubFingerprintService
         }
     }
 
+    /// <summary>Hache une ressource en flux (mémoire constante). Pour un
+    /// chapitre, capture aussi les octets jusqu'à <paramref name="maxCapture"/>
+    /// — au-delà, la capture est abandonnée (texte non extrait) mais le
+    /// hachage reste exact.</summary>
+    private static (string Hash, byte[]? Data) HashEntry(Stream stream, bool capture, int maxCapture)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var buffer = new byte[81920];
+        MemoryStream? memory = capture ? new MemoryStream() : null;
+        long total = 0;
+        int read;
+        while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            hash.AppendData(buffer, 0, read);
+            total += read;
+            if (memory is null)
+                continue;
+            if (total > maxCapture)
+            {
+                memory.Dispose();
+                memory = null;
+            }
+            else
+            {
+                memory.Write(buffer, 0, read);
+            }
+        }
+        return (Hex(hash.GetHashAndReset()), memory?.ToArray());
+    }
+
     private static string NormalizePath(string raw)
     {
         var path = (raw ?? "").Replace('\\', '/');
@@ -144,7 +185,8 @@ public sealed class EpubFingerprintService
         try
         {
             using var memory = new MemoryStream(data);
-            var document = XDocument.Load(memory);
+            using var reader = XmlReader.Create(memory, SafeXmlSettings);
+            var document = XDocument.Load(reader);
             raw = string.Join(" ", document.DescendantNodes()
                 .OfType<XText>()
                 .Select(t => t.Value));

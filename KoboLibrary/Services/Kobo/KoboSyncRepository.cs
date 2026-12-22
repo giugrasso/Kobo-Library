@@ -115,6 +115,7 @@ public sealed class KoboSyncRepository
 
         using var connection = _database.CreateConnection();
         using var transaction = connection.BeginTransaction();
+        var committed = false;
         try
         {
             using (var command = connection.CreateCommand())
@@ -179,6 +180,7 @@ public sealed class KoboSyncRepository
                     command.ExecuteNonQuery();
                 }
                 transaction.Commit();
+                committed = true;
             }
 
             if (decision != KoboImportDecision.Applied)
@@ -194,7 +196,10 @@ public sealed class KoboSyncRepository
         }
         catch
         {
-            transaction.Rollback();
+            // Ne jamais tenter un rollback sur une transaction déjà committée :
+            // l'exception secondaire masquerait la vraie erreur.
+            if (!committed)
+                transaction.Rollback();
             throw;
         }
     }

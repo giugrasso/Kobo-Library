@@ -136,7 +136,28 @@ public static class KoboPlacement
             sanitized = "Sans nom";
         if (sanitized.Length > 120)
             sanitized = sanitized[..120].TrimEnd('.', ' ');
+        if (IsReservedWindowsName(sanitized))
+            sanitized = "_" + sanitized;
         return sanitized;
+    }
+
+    /// <summary>Noms de périphériques réservés par Windows (CON, PRN, AUX, NUL,
+    /// COM1-9, LPT1-9) — interdits même en FAT32 côté Windows ; testés aussi
+    /// avec extension (« CON.epub ») car Windows réserve la base du nom.</summary>
+    private static bool IsReservedWindowsName(string segment)
+    {
+        var baseName = segment.Split('.')[0].Trim();
+        if (baseName.Equals("CON", StringComparison.OrdinalIgnoreCase) ||
+            baseName.Equals("PRN", StringComparison.OrdinalIgnoreCase) ||
+            baseName.Equals("AUX", StringComparison.OrdinalIgnoreCase) ||
+            baseName.Equals("NUL", StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (baseName.Length == 4 &&
+            (baseName.StartsWith("COM", StringComparison.OrdinalIgnoreCase) ||
+             baseName.StartsWith("LPT", StringComparison.OrdinalIgnoreCase)) &&
+            baseName[3] is >= '1' and <= '9')
+            return true;
+        return false;
     }
 
     /// <summary>Plan de synchronisation à partir du catalogue physique réel

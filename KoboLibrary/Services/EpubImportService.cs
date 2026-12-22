@@ -9,14 +9,19 @@ namespace KoboLibrary.Services;
 /// métadonnées, extraction de la couverture et persistance SQLite.
 /// Réutilisé par la fenêtre principale (import de fichiers / de dossier) et
 /// par <see cref="EpubFolderWatcher"/> (import automatique). Les importations
-/// sont sérialisées par un sémaphore : la détection de doublons (empreinte
-/// SHA-256) ne doit jamais être concurrencée.
+/// sont sérialisées par un sémaphore PARTAGÉ (statique) : plusieurs instances
+/// du service coexistent (une pour l'import manuel, une pour le watcher) et
+/// la détection de doublons (empreinte SHA-256) ne doit jamais être
+/// concurrencée entre elles.
 /// </summary>
 public sealed class EpubImportService
 {
+    // Partagé par toutes les instances (et donc import manuel + watcher) :
+    // un sémaphore par instance ne sérialiserait rien entre elles.
+    private static readonly SemaphoreSlim Gate = new(1, 1);
+
     private readonly LibraryService _library;
     private readonly EpubService _epub;
-    private readonly SemaphoreSlim _gate = new(1, 1);
 
     public EpubImportService(LibraryService library, EpubService? epubService = null)
     {
@@ -42,17 +47,20 @@ public sealed class EpubImportService
     }
 
     /// <summary>Importe une liste de fichiers hors thread UI (import de fichier
-    /// ou de dossier). Sérialisé avec les imports automatiques du watcher.</summary>
+    /// ou de dossier). Sérialisé avec les imports automatiques du watcher.
+    /// L'import lui-même est exécuté sur le pool de threads : un <c>await</c>
+    /// sur un sémaphore libre reprendrait sur le thread appelant (UI) et
+    /// bloquerait la fenêtre pendant la copie et le calcul des empreintes.</summary>
     public async Task<ImportReport> ImportFilesAsync(IReadOnlyList<string> sourcePaths)
     {
-        await _gate.WaitAsync().ConfigureAwait(false);
+        await Gate.WaitAsync().ConfigureAwait(false);
         try
         {
-            return ImportFiles(sourcePaths);
+            return await Task.Run(() => ImportFiles(sourcePaths)).ConfigureAwait(false);
         }
         finally
         {
-            _gate.Release();
+            Gate.Release();
         }
     }
 
@@ -103,31 +111,46 @@ public sealed class EpubImportService
             throw;
         }
 
-        var coverPath = _library.SaveCover(imported.Path, metadata.CoverImage, metadata.CoverMimeType);
-
-        var book = new Book
+        string? coverPath = null;
+        try
         {
-            Title = string.IsNullOrWhiteSpace(metadata.Title)
-                ? Path.GetFileNameWithoutExtension(imported.Path)
-                : metadata.Title!,
-            Author = metadata.Authors.Count > 0
-                ? string.Join(", ", metadata.Authors)
-                : Book.PlaceholderAuthor,
-            Series = metadata.Series ?? "",
-            VolumeNumber = metadata.VolumeNumber ?? "",
-            Isbn = metadata.Isbn,
-            Identifier = metadata.Identifier,
-            Language = metadata.Language,
-            Publisher = metadata.Publisher,
-            PublishedDate = metadata.PublishedDate,
-            Description = metadata.Description,
-            FilePath = imported.Path,
-            CoverPath = coverPath ?? "",
-            ContentHash = imported.ContentHash // détection des ré-importations
-        };
+            coverPath = _library.SaveCover(imported.Path, metadata.CoverImage, metadata.CoverMimeType);
 
-        _library.Books.Add(book); // persistance SQLite
-        return book;
+            var book = new Book
+            {
+                Title = string.IsNullOrWhiteSpace(metadata.Title)
+                    ? Path.GetFileNameWithoutExtension(imported.Path)
+                    : metadata.Title!,
+                Author = metadata.Authors.Count > 0
+                    ? string.Join(", ", metadata.Authors)
+                    : Book.PlaceholderAuthor,
+                Series = metadata.Series ?? "",
+                VolumeNumber = metadata.VolumeNumber ?? "",
+                Isbn = metadata.Isbn,
+                Identifier = metadata.Identifier,
+                Language = metadata.Language,
+                Publisher = metadata.Publisher,
+                PublishedDate = metadata.PublishedDate,
+                Description = metadata.Description,
+                FilePath = imported.Path,
+                CoverPath = coverPath ?? "",
+                ContentHash = imported.ContentHash // détection des ré-importations
+            };
+
+            _library.Books.Add(book); // persistance SQLite
+            return book;
+        }
+        catch
+        {
+            // Échec après la copie (couverture, base verrouillée...) : on retire
+            // la copie et la couverture orphelines — sinon le fichier reste sur
+            // le disque sans ligne en base, et comme son empreinte n'est pas
+            // persistée, une ré-importation ne serait jamais vue comme doublon.
+            TryDeleteCopiedFile(imported.Path);
+            if (coverPath is not null)
+                TryDeleteCopiedFile(coverPath);
+            throw;
+        }
     }
 
     /// <summary>Retire une copie orpheline (fichier que l'import vient de créer
@@ -139,7 +162,7 @@ public sealed class EpubImportService
         {
             File.Delete(copiedPath);
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // Fichier verrouillé : la copie reste sur le disque, sans gravité.
         }

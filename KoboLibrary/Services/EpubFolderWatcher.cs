@@ -28,6 +28,12 @@ public sealed class EpubFolderWatcher : IDisposable
     private Timer? _timer;
     private DateTime _lastActivityUtc = DateTime.MinValue;
     private bool _running;
+    // Incrémentée à chaque Start/Stop : un tick déjà en cours après un arrêt
+    // (Timer.Dispose n'attend pas le callback) s'arrête avant d'importer.
+    private int _generation;
+    // Le buffer interne du FileSystemWatcher peut déborder (collage de
+    // nombreux fichiers) : son événement Error demande un balayage complet.
+    private bool _rescanNeeded;
 
     /// <summary>Un ouvrage a été importé automatiquement (thread d'arrière-plan).</summary>
     public event Action<Book>? BookImported;
@@ -48,13 +54,17 @@ public sealed class EpubFolderWatcher : IDisposable
     /// <param name="epubService">Lecture des métadonnées (créé si omis).</param>
     /// <param name="settleTime">Période d'accalmie avant import — réduite dans les tests.</param>
     /// <param name="pollInterval">Période de la boucle de contrôle — réduite dans les tests.</param>
+    /// <param name="importService">Service d'import partagé avec la fenêtre
+    /// principale (créé si omis). Le sémaphore d'<see cref="EpubImportService"/>
+    /// étant statique, la sérialisation des imports vaut aussi entre instances.</param>
     public EpubFolderWatcher(
         LibraryService library,
         EpubService? epubService = null,
         TimeSpan? settleTime = null,
-        TimeSpan? pollInterval = null)
+        TimeSpan? pollInterval = null,
+        EpubImportService? importService = null)
     {
-        _import = new EpubImportService(library, epubService);
+        _import = importService ?? new EpubImportService(library, epubService);
         _settleTime = settleTime ?? TimeSpan.FromMilliseconds(1500);
         _pollInterval = pollInterval ?? TimeSpan.FromMilliseconds(250);
     }
@@ -75,6 +85,8 @@ public sealed class EpubFolderWatcher : IDisposable
 
             FolderPath = folderPath;
             _running = true;
+            _generation++;
+            _rescanNeeded = false;
             _pending.Clear();
             _lastActivityUtc = DateTime.MinValue;
 
@@ -84,9 +96,20 @@ public sealed class EpubFolderWatcher : IDisposable
                 _pending.Add(file);
 
             _watcher = new FileSystemWatcher(folderPath, "*.epub");
+            try
+            {
+                // Buffer élargi pour absorber une rafale de fichiers (collage).
+                _watcher.InternalBufferSize = 64 * 1024;
+            }
+            catch (IOException)
+            {
+                // Taille refusée par le système : on garde la valeur par défaut,
+                // l'événement Error + balayage de secours couvre le débordement.
+            }
             _watcher.Created += OnFileSystemEvent;
             _watcher.Changed += OnFileSystemEvent;
             _watcher.Renamed += OnRenamed;
+            _watcher.Error += OnWatcherError;
             _watcher.EnableRaisingEvents = true;
 
             _timer = new Timer(_ => PollTick(), null, _pollInterval, _pollInterval);
@@ -104,11 +127,13 @@ public sealed class EpubFolderWatcher : IDisposable
             if (!_running)
                 return;
             _running = false;
+            _generation++;
             watcher = _watcher;
             timer = _timer;
             _watcher = null;
             _timer = null;
             _pending.Clear();
+            _rescanNeeded = false;
             FolderPath = null;
         }
 
@@ -130,6 +155,18 @@ public sealed class EpubFolderWatcher : IDisposable
 
     private void OnRenamed(object sender, RenamedEventArgs e) => Enqueue(e.FullPath);
 
+    private void OnWatcherError(object sender, ErrorEventArgs e)
+    {
+        // Débordement du buffer interne (ou erreur du watcher) : des
+        // notifications ont pu être perdues, un balayage complet du dossier
+        // est programmé au prochain tick.
+        lock (_sync)
+        {
+            if (_running)
+                _rescanNeeded = true;
+        }
+    }
+
     private void Enqueue(string path)
     {
         lock (_sync)
@@ -143,7 +180,35 @@ public sealed class EpubFolderWatcher : IDisposable
 
     private void PollTick()
     {
+        string? rescanFolder = null;
+        lock (_sync)
+        {
+            if (!_running)
+                return;
+            if (_rescanNeeded)
+            {
+                _rescanNeeded = false;
+                rescanFolder = FolderPath;
+            }
+        }
+
+        if (rescanFolder is not null)
+        {
+            try
+            {
+                foreach (var file in EpubImportService.ListEpubFiles(rescanFolder))
+                    Enqueue(file);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                or DirectoryNotFoundException)
+            {
+                // Dossier momentanément inaccessible : nouveau balayage à la
+                // prochaine notification ou erreur du watcher.
+            }
+        }
+
         List<string> candidates;
+        int generation;
         lock (_sync)
         {
             if (!_running || _pending.Count == 0)
@@ -155,10 +220,19 @@ public sealed class EpubFolderWatcher : IDisposable
 
             candidates = _pending.ToList();
             _pending.Clear();
+            generation = _generation;
         }
 
         foreach (var path in candidates)
         {
+            // Un arrêt ou un redémarrage de la surveillance pendant ce tick
+            // invalide la suite : ne jamais poursuivre l'import d'un état périmé.
+            lock (_sync)
+            {
+                if (!_running || _generation != generation)
+                    return;
+            }
+
             if (!File.Exists(path))
                 continue;
 
@@ -167,7 +241,7 @@ public sealed class EpubFolderWatcher : IDisposable
                 // Copie encore en cours : on réessaie au tick suivant.
                 lock (_sync)
                 {
-                    if (_running)
+                    if (_running && _generation == generation)
                         _pending.Add(path);
                 }
                 continue;

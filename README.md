@@ -282,10 +282,17 @@ même niveau de confidentialité qu'une variable d'environnement Windows.
   `-wal`/`-shm`/`-journal` et sauvegarde/manifeste re-vérifiés restent
   bloquants. Il reste **non câblé à l'interface** et n'est exercé que par les
   tests (identités FAT32 simulées, sauvegarde invalidée, sidecar `-journal`,
-  refus SHA/absent/tiers). `DeviceWritesAllowed` reste `false` ; aucune
-  écriture réelle n'a été effectuée sur la liseuse et la fermeture de Nickel
-  ne peut pas être prouvée depuis Windows (absence de sidecars, de PID et de
-  verrou = indices seulement). La synchronisation copie uniquement les
+  refus SHA/absent/tiers). `DeviceWritesAllowed` reste `false`.
+  **Première écriture réelle contrôlée (19/12/2026, rapport
+  `docs/kobo-rapport-premiere-ecriture-reelle.md`)** : un seul livre, une
+  seule colonne (`Title`), sauvegarde vérifiée — l'écriture a réussi côté
+  base mais n'a pas persisté après redémarrage et **la base de la liseuse a
+  été structurellement corrompue** par le traitement du WAL par le firmware
+  ; base restaurée depuis la sauvegarde vérifiée. Conclusion : **l'approche
+  d'écriture par WAL externe n'est PAS sûre ; le lot A ne doit PAS être
+  activé en l'état.** La phase lecture seule reste validée. La fermeture de
+  Nickel ne peut pas être prouvée depuis Windows (absence de sidecars, de PID
+  et de verrou = indices seulement). La synchronisation copie uniquement les
   nouveaux EPUB sur le volume (sans écrire `KoboReader.sqlite`, sans toucher
   aux caches de couvertures ni déplacer/supprimer les livres existants) ; la
   « Préparation transferts » reste un plan indicatif en lecture seule.
@@ -327,15 +334,17 @@ même niveau de confidentialité qu'une variable d'environnement Windows.
    DbVersion 176) et une sauvegarde sans manifeste conservée non vérifiée
    (`docs/kobo-verification-sauvegardes.md`). Ne jamais supprimer ni écraser
    ces sauvegardes.
-3. Faire valider le rapport final du lot A (`docs/kobo-rapport-lot-a.md`,
-   qui prolonge `docs/kobo-rapport-ecriture.md` et
-   `docs/kobo-analyse-ecritures-content.md`) par l'utilisateur, puis — et
-   seulement après — activer la phase d'écriture, lot par lot : A
-   (métadonnées bibliographiques), B (couvertures), C (données de lecture).
-   L'adaptation FAT32 du writer de remplacement est implémentée et testée
-   synthétiquement (identité post-remplacement informative, contrôles
-   renforcés) mais n'a pas été rejouée sur la Clara BW réelle ; `DeviceWritesAllowed`
-   reste `false` et le writer reste non câblé à l'UI.
+3. ~~Faire valider le rapport final du lot A par l'utilisateur puis activer
+   les lots d'écriture~~ — **BLOQUÉ** : l'expérience d'écriture réelle du
+   19/12/2026 (`docs/kobo-rapport-premiere-ecriture-reelle.md`) a montré que
+   l'approche par WAL externe corrompt `KoboReader.sqlite` après redémarrage.
+   **Le lot A ne doit PAS être activé en l'état** ; la simple validation de
+   `docs/kobo-rapport-lot-a.md` ne suffit plus. Une nouvelle approche
+   d'écriture (sans WAL externe) doit être conçue, testée sur copie réelle
+   puis validée par l'utilisateur. En attendant, `DeviceWritesAllowed` reste
+   `false`, le writer reste non câblé à l'UI et la phase lecture seule reste
+   la seule activée. Les lots B (couvertures) et C (données de lecture)
+   restent interdits.
    Chaque lot : tests sur une copie de la base réelle d'abord, puis
    sauvegarde datée et vérifiée avant toute écriture, transactions avec
    rollback, contrôles d'intégrité avant/après, journal des écritures et

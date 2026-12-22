@@ -17,8 +17,21 @@ et la phase de diagnostic réelle a été exécutée de bout en bout (copie
 vérifiée avec manifeste, `StudyWriteAnalysis` sur la copie,
 `KoboRealDatabaseWriteTests` réellement exécuté et réussi, base de la liseuse
 vérifiée inchangée par SHA-256). Détail en **section 7**. Les conditions 1,
-2, 5 et 7 de la checklist (section 2) sont désormais satisfaites ; seule la
-validation explicite de l'utilisateur (condition 8) reste en attente.
+2, 5 et 7 de la checklist (section 2) étaient satisfaites.
+
+> **AVERTISSEMENT — lot A NON ACTIVABLE en l'état (19/12/2026, postérieur à
+> ce rapport).** La première écriture réelle contrôlée sur la Clara BW (un
+> seul livre, une seule colonne `Title`, sauvegarde vérifiée) a réussi côté
+> base mais n'a pas persisté après redémarrage, et **la base de la liseuse a
+> été structurellement corrompue par le traitement du WAL par le firmware**
+> (`integrity_check` en échec) ; la base a été restaurée depuis la sauvegarde
+> vérifiée d'avant écriture. Conclusion du rapport
+> `docs/kobo-rapport-premiere-ecriture-reelle.md` : **l'approche d'écriture
+> par WAL externe n'est PAS sûre pour la liseuse ; le lot A ne doit PAS être
+> activé.** La validation de ce rapport ne suffit donc plus : une nouvelle
+> approche d'écriture (sans WAL externe) doit être conçue, testée sur copie
+> réelle puis validée par l'utilisateur. `DeviceWritesAllowed` reste `false` ;
+> la phase lecture seule reste la seule validée.
 
 ---
 
@@ -154,7 +167,7 @@ remplies :
 | 5 | Mécanisme de restauration validé (restauration ciblée testée, sauvegarde restaurable sur copie) | FAIT sur copies synthétiques **et rejoué sur la copie réelle** (restauration ciblée du titre, section 7) |
 | 6 | Aucune modification des données de lecture et annotations | Testé (colonnes de lecture + `Bookmark`/`WordList` instantanés avant/après) et rejoué sur la copie réelle |
 | 7 | Analyse des écritures complétée (`docs/kobo-analyse-ecritures-content.md`) | FAITE — `StudyWriteAnalysis` rejoué le 19/12/2026 **sur la copie** (section 7) : aucun `NOT NULL`, aucun index ni trigger couvrant les colonnes écrites |
-| 8 | Validation explicite de l'utilisateur de ce rapport | **EN ATTENTE** |
+| 8 | Validation explicite de l'utilisateur de ce rapport | **EN ATTENTE — insuffisante en l'état** : l'écriture réelle du 19/12/2026 (`docs/kobo-rapport-premiere-ecriture-reelle.md`) a corrompu la base de la liseuse (WAL externe) ; lot A NON ACTIVABLE tant qu'une nouvelle approche n'est pas conçue, testée et validée |
 
 **Conditions 1 et 2 satisfaites le 19/12/2026.** Le mécanisme reste toutefois
 hors de portée de l'interface et `DeviceWritesAllowed` vaut `false` :

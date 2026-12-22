@@ -757,6 +757,13 @@ public class KoboBookMatcherTests
         Assert.Equal("Mon livre",
             KoboBookMatcher.FileNameStem("file:///mnt/onboard/Dossier/Mon livre.epub"));
         Assert.Equal("", KoboBookMatcher.FileNameStem("ABC123")); // identifiant Kobo natif : pas de nom de fichier
+        // ContentID réels encodés en URI (espaces/accents en pourcent) : décodés
+        // avant comparaison, sinon le score 90 « nom de fichier identique » ne
+        // se déclenche jamais pour les noms avec espaces ou accents.
+        Assert.Equal("Mon livre",
+            KoboBookMatcher.FileNameStem("file:///mnt/onboard/Dossier/Mon%20livre.kepub.epub"));
+        Assert.Equal("Noël à Paris",
+            KoboBookMatcher.FileNameStem("file:///mnt/onboard/No%C3%ABl%20%C3%A0%20Paris.epub"));
     }
 
     [Fact]

@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http;
 using System.Text.Json;
 using KoboLibrary.Models;
@@ -24,11 +25,34 @@ public sealed class OpenLibraryProvider : IMetadataProvider
     {
         var url = BuildSearchUrl(query);
         using var response = await Http.GetAsync(url, cancellationToken);
-        response.EnsureSuccessStatusCode();
+        if (!response.IsSuccessStatusCode)
+            throw new HttpRequestException(DescribeHttpError(response.StatusCode));
 
         var json = await response.Content.ReadAsStringAsync(cancellationToken);
-        return ParseSearchResults(json);
+        try
+        {
+            return ParseSearchResults(json);
+        }
+        catch (JsonException ex)
+        {
+            throw new HttpRequestException("Réponse d'Open Library illisible (JSON invalide).", ex);
+        }
     }
+
+    /// <summary>Message d'erreur français pour les codes HTTP d'Open Library
+    /// (fonction pure, testable sans réseau) — jamais le message anglais brut
+    /// de EnsureSuccessStatusCode à l'écran.</summary>
+    public static string DescribeHttpError(HttpStatusCode statusCode) => statusCode switch
+    {
+        HttpStatusCode.TooManyRequests =>
+            "Trop de requêtes (429) : Open Library limite temporairement les appels — réessaie plus tard.",
+        HttpStatusCode.Forbidden => "Accès refusé (403) par Open Library.",
+        HttpStatusCode.NotFound => "Ressource introuvable (404) sur Open Library.",
+        HttpStatusCode.ServiceUnavailable => "Open Library est temporairement indisponible (503).",
+        _ when (int)statusCode >= 500 =>
+            $"Erreur du serveur Open Library ({(int)statusCode}) — réessaie plus tard.",
+        _ => $"Erreur HTTP {(int)statusCode} lors de la requête Open Library.",
+    };
 
     /// <summary>Construit l'URL de recherche ; une requête « ISBN-like » devient « isbn:… ».</summary>
     public static string BuildSearchUrl(string query)

@@ -186,15 +186,26 @@ public static class KoboBookMatcher
     }
 
     /// <summary>Extrait la base de nom d'un ContentID de livre sideloadé
-    /// (« file:///mnt/onboard/Dossier/Mon livre.kepub.epub » → « Mon livre »).
-    /// Les deux extensions observées sont gérées (« .kepub.epub » puis
-    /// « .epub »).</summary>
+    /// (« file:///mnt/onboard/Dossier/Mon%20livre.kepub.epub » → « Mon livre »).
+    /// Les ContentID réels sont des URI : les espaces et accents y sont
+    /// encodés en pourcent, il faut décoder avant comparaison avec le nom de
+    /// fichier local. Les deux extensions observées sont gérées
+    /// (« .kepub.epub » puis « .epub »).</summary>
     public static string FileNameStem(string contentId)
     {
         if (!contentId.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
             return "";
 
-        var fileName = contentId.Split('/', '\\').LastOrDefault() ?? "";
+        var rawName = contentId.Split('/', '\\').LastOrDefault() ?? "";
+        string fileName;
+        try
+        {
+            fileName = Uri.UnescapeDataString(rawName);
+        }
+        catch (UriFormatException)
+        {
+            fileName = rawName; // encodage invalide : nom brut, pas de crash
+        }
         foreach (var suffix in new[] { ".kepub.epub", ".epub" })
         {
             if (fileName.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))

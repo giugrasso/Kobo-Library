@@ -177,11 +177,20 @@ non testée sur une vraie Clara BW ne doit pas être présentée comme disponibl
   `false`, `KoboContentWriter` n'est appelé que par les tests (jamais par
   l'UI) et `KoboMetadataSynchronizer.Push`/`KoboCoverSynchronizer.Push`
   lèvent `NotSupportedException`** — n'activer aucune écriture tant que
-  `docs/kobo-rapport-lot-a.md` n'est pas validé par l'utilisateur. Les
-  tests sur copie réelle `KoboRealDatabaseWriteTests` ont été joués le
-  19/12/2026 (fixture réelle présente, test réussi) — seul reste la
-  validation explicite de l'utilisateur. Rappel : un test ignoré n'est pas
-  un test réussi.
+  `docs/kobo-rapport-lot-a.md` n'est pas validé par l'utilisateur **ET** que
+  l'approche d'écriture n'a pas été revue à la lumière du rapport réel
+  ci-dessous. **IMPORTANT — première écriture réelle contrôlée
+  (19/12/2026, rapport `docs/kobo-rapport-premiere-ecriture-reelle.md`)** :
+  l'écriture d'une seule colonne (`Title`) sur un livre a réussi côté base
+  mais n'a pas persisté après redémarrage, et la base de la liseuse a été
+  **structurellement corrompue** par le traitement du WAL par le firmware
+  (`integrity_check` en échec) ; base restaurée depuis la sauvegarde
+  vérifiée. **L'approche d'écriture par WAL externe n'est PAS sûre : le
+  lot A ne doit PAS être activé en l'état** ; la validation du rapport lot A
+  ne suffit plus. Les tests sur copie réelle `KoboRealDatabaseWriteTests` ont
+  été joués le 19/12/2026 (fixture réelle présente, test réussi) — ils ne
+  préjugent pas de la sûreté après redémarrage de la liseuse. Rappel : un
+  test ignoré n'est pas un test réussi.
 - Racine de bibliothèque codée en dur dans `LibraryService.LibraryRoot`
   (`Documents\KoboLibrary`), créée au constructeur du service ; le
   constructeur accepte une racine optionnelle (utilisée par les tests).
@@ -497,10 +506,13 @@ désactiver le nullable pour les faire disparaître.
   présumer un format, respecter l'éjection USB. **La phase lecture seule est
   implémentée et validée sur une Clara BW réelle (base de la liseuse
   vérifiée inchangée, SHA-256) ; les écritures restent interdites
-  (`NotSupportedException`) tant que `docs/kobo-rapport-ecriture.md`
-  (préparation des lots d'écriture A/B/C) n'est pas validé par
-  l'utilisateur.** Aucune écriture sur les caches de couvertures ni sur
-  ReadStatus avant observations complètes sur la vraie liseuse.
+  (`NotSupportedException`) tant que `docs/kobo-rapport-ecriture.md` et
+  `docs/kobo-rapport-lot-a.md` ne sont pas validés par l'utilisateur — et
+  **l'approche par WAL externe est de surcroît invalidée par l'écriture réelle
+  du 19/12/2026 (`docs/kobo-rapport-premiere-ecriture-reelle.md`) : lot A
+  NON activable en l'état, base corrompue puis restaurée.** Aucune écriture
+  sur les caches de couvertures ni sur ReadStatus avant observations
+  complètes sur la vraie liseuse.
 - Prévoir MVVM quand la logique grandit : les ViewModels ne doivent pas accéder
   directement à SQLite ou aux API réseau.
 
@@ -573,9 +585,11 @@ manifeste (`--copier` adapté : manifeste + `VerifyBackup`,
 `NOT NULL`/index/trigger ne couvre les colonnes du lot A),
 `KoboRealDatabaseWriteTests` réellement joué et réussi, base de la liseuse
 SHA-256 inchangée, ReadStatus 0/1/2 observés (lot C toujours interdit).
-Voir « Prochaines étapes » du `README.md` : ne reste que la validation du
-rapport `docs/kobo-rapport-lot-a.md` par l'utilisateur, puis la phase
-d'écriture sur la liseuse (ne pas traiter la validation comme déjà faite).
+Voir ci-dessus et « Prochaines étapes » du `README.md` : après l'écriture
+réelle du 19/12/2026 (`docs/kobo-rapport-premiere-ecriture-reelle.md`,
+corruption de la base par le WAL externe, base restaurée), le lot A ne doit
+PAS être activé en l'état ; une nouvelle approche d'écriture sans WAL externe
+doit être conçue, testée et validée. `DeviceWritesAllowed` reste `false`.
 Étape 6 quater (finalisation produit, 20/12/2026) : adaptation FAT32 du writer
 de remplacement (identité post-remplacement informative, contrôles renforcés,
 tests d'acceptation FAT32), `KoboBackupService` durci (liste, vérification et

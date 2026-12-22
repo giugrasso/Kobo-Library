@@ -195,18 +195,42 @@ public sealed class KoboContentWriter
                 journalWarning = $" — AVIS : journalisation locale incomplète ({ex.Message}).";
             }
 
-            var (integrityAfter, afterOk) = CheckIntegrityOrFail(connection);
-            _connections.EnsureDevicePresent(device);
+            // Tout ce qui suit le COMMIT est indicatif : une déconnexion ou une
+            // erreur ici ne doit PAS faire marquer le lot en « échec » alors que
+            // l'écriture est déjà appliquée sur la liseuse.
+            var integrityAfter = "";
+            var afterOk = false;
+            var postCommitWarning = "";
+            try
+            {
+                (integrityAfter, afterOk) = CheckIntegrityOrFail(connection);
+                _connections.EnsureDevicePresent(device);
+            }
+            catch (Exception ex) when (ex is KoboDeviceDisconnectedException or KoboDeviceAccessException
+                or SqliteException)
+            {
+                postCommitWarning = $" — AVIS : contrôle après COMMIT interrompu ({ex.Message}) ; " +
+                                    "l'écriture est déjà appliquée sur la liseuse.";
+            }
 
             var message = $"« {book.Title} » : {changes.Count} colonne(s) mise(s) à jour " +
                 $"({string.Join(", ", changes.Select(c => c.Column))}) — sauvegarde " +
                 $"{Path.GetFileName(backup.BackupPath ?? "")}.{journalWarning}";
-            if (!afterOk)
+            if (!afterOk && postCommitWarning.Length == 0)
                 message += $" — AVIS : contrôle d'intégrité APRÈS écriture en échec ({integrityAfter}) ; " +
                     "restauration ciblée possible via le journal.";
+            message += postCommitWarning;
 
-            _journal.CompleteBatch(syncId, KoboWriteBatchStatuses.Success, message,
-                integrityBefore, integrityAfter);
+            try
+            {
+                _journal.CompleteBatch(syncId, KoboWriteBatchStatuses.Success, message,
+                    integrityBefore, integrityAfter);
+            }
+            catch (Exception ex)
+            {
+                message += $" — AVIS : clôture du lot local impossible ({ex.Message}) ; " +
+                           "l'écriture a bien été committée sur la liseuse.";
+            }
             return new KoboWriteOutcome(true, syncId, message, changes.Select(c => c.Column).ToList());
         }
         catch (KoboDeviceDisconnectedException ex)
@@ -399,18 +423,40 @@ public sealed class KoboContentWriter
                 refusals.Add($"journalisation incomplète ({ex.Message})");
             }
 
-            var (integrityAfter, afterOk) = CheckIntegrityOrFail(connection);
-            _connections.EnsureDevicePresent(device);
+            // Idem PushMetadata : tout ce qui suit le COMMIT est indicatif.
+            var integrityAfter = "";
+            var afterOk = false;
+            var postCommitWarning = "";
+            try
+            {
+                (integrityAfter, afterOk) = CheckIntegrityOrFail(connection);
+                _connections.EnsureDevicePresent(device);
+            }
+            catch (Exception ex) when (ex is KoboDeviceDisconnectedException or KoboDeviceAccessException
+                or SqliteException)
+            {
+                postCommitWarning = $" — AVIS : contrôle après COMMIT interrompu ({ex.Message}) ; " +
+                                    "la restauration est déjà appliquée sur la liseuse.";
+            }
 
             var message = $"Restauration ciblée : {changes.Count} colonne(s) " +
                 $"({string.Join(", ", changes.Select(c => c.Column))}).";
             if (refusals.Count > 0)
                 message += " Refus : " + string.Join(" ; ", refusals) + ".";
-            if (!afterOk)
+            if (!afterOk && postCommitWarning.Length == 0)
                 message += $" — AVIS : contrôle d'intégrité APRÈS en échec ({integrityAfter}).";
+            message += postCommitWarning;
 
-            _journal.CompleteBatch(syncId, KoboWriteBatchStatuses.Success, message,
-                integrityBefore, integrityAfter);
+            try
+            {
+                _journal.CompleteBatch(syncId, KoboWriteBatchStatuses.Success, message,
+                    integrityBefore, integrityAfter);
+            }
+            catch (Exception ex)
+            {
+                message += $" — AVIS : clôture du lot local impossible ({ex.Message}) ; " +
+                           "la restauration a bien été committée sur la liseuse.";
+            }
             return new KoboWriteOutcome(true, syncId, message, changes.Select(c => c.Column).ToList());
         }
         catch (KoboDeviceDisconnectedException ex)
@@ -486,13 +532,18 @@ public sealed class KoboContentWriter
 
     private sealed record ColumnChange(string Column, string OldValue, string NewValue);
 
-    /// <summary>Diff local ↔ liseuse sur la liste blanche uniquement.</summary>
+    /// <summary>Diff local ↔ liseuse sur la liste blanche uniquement.
+    /// Une valeur locale vide ou un placeholder n'efface JAMAIS une valeur de
+    /// la liseuse (même garde que le plan de transfert) : on n'écrit que les
+    /// valeurs locales réellement renseignées.</summary>
     private static List<ColumnChange> ComputeChanges(Book book, CurrentValues current)
     {
         var changes = new List<ColumnChange>();
 
         void AddIfDifferent(string column, string localValue)
         {
+            if (!CanOverwriteDeviceValue(column, localValue))
+                return;
             var deviceValue = GetColumnValue(current, column);
             if (!string.Equals(localValue, deviceValue, StringComparison.Ordinal))
                 changes.Add(new ColumnChange(column, deviceValue, localValue));
@@ -503,6 +554,21 @@ public sealed class KoboContentWriter
         AddIfDifferent("Series", book.Series);
         AddIfDifferent("SeriesNumber", book.VolumeNumber);
         return changes;
+    }
+
+    /// <summary>Une valeur locale vide/placeholder ne doit jamais écraser une
+    /// valeur de la liseuse.</summary>
+    internal static bool CanOverwriteDeviceValue(string column, string? localValue)
+    {
+        if (string.IsNullOrWhiteSpace(localValue))
+            return false;
+        if (column.Equals("Attribution", StringComparison.OrdinalIgnoreCase) &&
+            (localValue == Book.PlaceholderAuthor || localValue == "Auteur inconnu"))
+            return false;
+        if (column.Equals("Title", StringComparison.OrdinalIgnoreCase) &&
+            localValue == "Titre inconnu")
+            return false;
+        return true;
     }
 
     private static (string Message, bool Ok) CheckIntegrityOrFail(SqliteConnection connection)
