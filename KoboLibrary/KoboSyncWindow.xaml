@@ -68,11 +68,11 @@
         <StackPanel>
             <TextBlock Text="Gestion de la liseuse Kobo" FontSize="20" FontWeight="Bold"/>
             <TextBlock TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,6,0,0"
-                       Text="Identification de la liseuse, catalogue physique réel, comparaison avec la bibliothèque locale, progression/signets/annotations/mots, copie des nouveaux EPUB, préparation des transferts et sauvegardes vérifiées. Aucune écriture dans KoboReader.sqlite (DeviceWritesAllowed = false)."/>
+                       Text="Identification de la liseuse, catalogue physique réel, comparaison avec la bibliothèque locale, progression/signets/annotations/mots, copie des nouveaux EPUB, synchronisation des métadonnées et couvertures (writer de remplacement contrôlé, sauvegarde vérifiée) et sauvegardes vérifiées. Les données de lecture restent en lecture seule."/>
             <Border Background="#2A2438" BorderBrush="#5A467A" BorderThickness="1" CornerRadius="6"
                     Padding="10,8" Margin="0,10,0,0">
                 <TextBlock x:Name="ReadOnlyNoticeText"
-                           Text="Synchronisation Kobo en lecture seule pour la base : la copie de nouveaux EPUB est disponible ; aucune écriture dans KoboReader.sqlite — Nickel intègre les fichiers au prochain scan USB. L'intégration Nickel n'est jamais annoncée avant constat après reconnexion."
+                           Text="Synchronisation des métadonnées et couvertures disponible pour les livres nouveaux ET déjà présents : métadonnées de la base Kobo via le writer de remplacement contrôlé (sauvegarde vérifiée obligatoire), métadonnées/couverture intégrées dans l'EPUB et caches de couverture Kobo mis à jour. Les données de lecture, annotations et progression ne sont jamais écrites. L'intégration Nickel n'est jamais annoncée avant constat après reconnexion."
                            Foreground="#E5C07B" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap"/>
             </Border>
         </StackPanel>
@@ -133,11 +133,11 @@
                 <StackPanel Grid.Column="1" Grid.RowSpan="4" Orientation="Horizontal" VerticalAlignment="Top" Margin="12,0,0,0">
                     <Button x:Name="SyncSelectionButton" Content="⇅  Synchroniser la sélection"
                             Background="#2B3543" Padding="12,7" Click="SyncSelectionButton_Click"
-                            ToolTip="Envoie uniquement les livres sélectionnés dans la bibliothèque principale qui n'ont pas de correspondance physique sur la liseuse (aucune écriture SQL, import Nickel au prochain scan USB)"/>
+                            ToolTip="Copie les nouveaux livres sélectionnés puis synchronise métadonnées et couvertures (y compris livres déjà présents : writer de remplacement contrôlé + EPUB + caches Kobo, sauvegardes vérifiées)"/>
                     <Button x:Name="SyncAllButton" Content="⇅  Tout synchroniser" Background="#1A9FFF"
                             Foreground="White" FontWeight="SemiBold" Padding="12,7" Margin="8,0,0,0"
                             Click="SyncAllButton_Click"
-                            ToolTip="Prépare puis envoie tous les livres locaux sans correspondance physique sur la liseuse ; les références SQL obsolètes ou distantes ne bloquent aucun envoi (aucune écriture SQL, jamais de déplacement ni suppression des livres déjà présents)"/>
+                            ToolTip="Copie tous les livres locaux absents de la liseuse puis synchronise métadonnées et couvertures pour tous (y compris livres déjà présents ; writer de remplacement contrôlé + EPUB + caches Kobo, sauvegardes vérifiées ; jamais de déplacement ni suppression, données de lecture jamais modifiées)"/>
                 </StackPanel>
             </Grid>
         </Border>
@@ -256,7 +256,7 @@
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="14">
                     <StackPanel>
                         <TextBlock x:Name="TransferDisclaimerText"
-                                   Text="Préparation en lecture seule : aucune écriture ni transfert n'est exécuté."
+                                   Text="Préparation en lecture seule : le plan sert à vérifier les écarts ; la synchronisation des métadonnées/couvertures s'exécute via « Synchroniser la sélection / Tout synchroniser »."
                                    Foreground="#E5C07B" FontSize="11" TextWrapping="Wrap"/>
                         <TextBlock x:Name="TransferSummaryText" Style="{StaticResource SectionTitle}" Margin="0,12,0,0"
                                    Text="Aucun plan de préparation chargé."/>
@@ -264,8 +264,8 @@
                             <Button x:Name="ExecuteTransferButton"
                                     Content="⇄  Exécuter les transferts vers la liseuse (indisponible)"
                                     IsEnabled="False" Background="#2B3543"
-                                    ToolTip="Synchronisation Kobo en lecture seule — les modifications et transferts vers la liseuse ne sont pas disponibles dans cette version."/>
-                            <TextBlock Text="Exécution désactivée dans cette version (lecture seule) : le plan ci-dessous sert uniquement à préparer et vérifier les écarts."
+                                    ToolTip="Plan indicatif : utilisez « Synchroniser la sélection » ou « Tout synchroniser » pour appliquer métadonnées et couvertures."/>
+                            <TextBlock Text="Le plan ci-dessous sert à préparer et vérifier les écarts ; l'exécution passe par les boutons de synchronisation."
                                        Foreground="{StaticResource MutedBrush}" FontSize="11"
                                        TextWrapping="Wrap" VerticalAlignment="Center" Margin="12,0,0,0"/>
                         </StackPanel>

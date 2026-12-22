@@ -12,15 +12,16 @@ using KoboLibrary.Services.Kobo;
 namespace KoboLibrary;
 
 /// <summary>
-/// Fenêtre de gestion de la liseuse Kobo — phase LECTURE SEULE :
-/// identification du périphérique, diagnostic du schéma, import de la
-/// progression / signets / annotations / mots, catalogue des livres de la
-/// liseuse, comparaison avec la bibliothèque locale, préparation des
-/// transferts (aucune écriture), sauvegardes PC (liste, vérification, test de
-/// restauration sur copie), association manuelle locale et historique. Toute
-/// la logique SQLite sur la base de la liseuse passe par
+/// Fenêtre de gestion de la liseuse Kobo : identification du périphérique,
+/// diagnostic du schéma, import de la progression / signets / annotations /
+/// mots, catalogue des livres de la liseuse, comparaison avec la bibliothèque
+/// locale, préparation des transferts, synchronisation des métadonnées et
+/// couvertures (livres nouveaux et déjà présents — writer de remplacement
+/// contrôlé + EPUB + caches Kobo), sauvegardes PC, association manuelle locale
+/// et historique. Les données de lecture restent en lecture seule. Toute la
+/// logique SQLite sur la base de la liseuse passe par
 /// <see cref="KoboSyncService"/> (l'interface n'exécute jamais de SQL sur la
-/// liseuse et aucune écriture n'est câblée).
+/// liseuse).
 /// </summary>
 public partial class KoboSyncWindow : Window
 {
@@ -271,7 +272,8 @@ public partial class KoboSyncWindow : Window
             $"locaux seuls {comparison.LocalOnly.Count}, présents seuls {comparison.DeviceOnly.Count}, " +
             $"références seules {comparison.ReferenceOnlyList.Count}, incertains {comparison.UncertainDeviceList.Count}\n" +
             $"Préparation des transferts : {plan.Items.Count} élément(s) (lecture seule, aucune exécution)\n" +
-            "Écritures sur la liseuse : refusées (phase lecture seule, DeviceWritesAllowed = false).";
+            "Métadonnées/couvertures : synchronisables via le writer de remplacement contrôlé (sauvegarde vérifiée) ; " +
+            "données de lecture (progression, ReadStatus, annotations, mots) en lecture seule.";
 
         foreach (var warning in import.Warnings)
             text += $"\n⚠ {warning}";
@@ -403,8 +405,10 @@ public partial class KoboSyncWindow : Window
                     $"Livres probablement identiques : {plan.ProbableMatchCount} · Conflits : {plan.ConflictCount} · " +
                     $"Ambigus : {plan.AmbiguousCount} · Impossibles : {plan.ImpossibleCount} · Sélection : {selectedCount} livre(s)\n" +
                     $"Entrées SQL sans fichier physique (orphelines : {catalog.OrphanedCount}, distantes : {catalog.RemoteCount}) : " +
-                    "jamais comptées comme livres physiques et jamais bloquantes pour l'envoi. Seuls les nouveaux livres sont copiés ; " +
-                    "les livres déjà présents restent à leur emplacement actuel (aucun déplacement, aucune suppression, aucune écriture dans KoboReader.sqlite).";
+                    "jamais comptées comme livres physiques et jamais bloquantes pour l'envoi. Les nouveaux livres sont copiés " +
+                    "dans KoboLibrary ; pour tous (y compris les livres déjà présents), la synchronisation met à jour les " +
+                    "métadonnées et couvertures locales via le writer de remplacement contrôlé et les fichiers EPUB/caches " +
+                    "de couverture — jamais de déplacement ni de suppression, données de lecture jamais modifiées.";
             });
             if (generation != _summaryGeneration)
                 return; // un rafraîchissement plus récent a pris le relais
@@ -460,6 +464,7 @@ public partial class KoboSyncWindow : Window
         // après copie ou reconnexion USB, aucune ancienne lecture n'est réutilisée.
         SetBusy(true);
         KoboPlacementPlan plan;
+        KoboMetadataUpdatePlan metaPlan;
         try
         {
             var refresh = await Task.Run(() => _sync.RunReadOnlySync(device));
@@ -478,8 +483,14 @@ public partial class KoboSyncWindow : Window
             }
             // Plan (empreintes de tous les livres locaux et fichiers de la
             // liseuse) hors thread UI : sur USB, le calcul synchrone gelait la fenêtre.
+            // Les objets sont relus depuis la base locale : le diagnostic vient
+            // d'actualiser les liens KoboContentId (identité binaire incluse).
             var catalog = refresh.Catalog;
-            plan = await Task.Run(() => _sync.BuildSyncPlan(books, catalog, device));
+            var requestedIds = books.Select(b => b.Id).ToHashSet();
+            var freshBooks = await Task.Run(() =>
+                _library.Books.GetAll().Where(b => requestedIds.Contains(b.Id)).ToList());
+            plan = await Task.Run(() => _sync.BuildSyncPlan(freshBooks, catalog, device));
+            metaPlan = await Task.Run(() => _sync.BuildMetadataUpdatePlan(device, freshBooks, catalog));
         }
         catch (Exception ex)
         {
@@ -498,22 +509,29 @@ public partial class KoboSyncWindow : Window
 
         var recap =
             $"Récapitulatif — {books.Count} livre(s) :\n" +
-            $"  Nouveaux livres à envoyer : {plan.NewCount}\n" +
+            $"  Nouveaux fichiers à copier : {plan.NewCount}\n" +
+            $"  Métadonnées base Kobo à mettre à jour (livres déjà présents) : {metaPlan.MetadataUpdateCount}\n" +
+            $"  EPUB (métadonnées + couverture intégrées) à mettre à jour : {metaPlan.EpubUpdateCount}\n" +
+            $"  Couvertures (cache Kobo) à mettre à jour : {metaPlan.CoverUpdateCount}\n" +
             $"  Livres déjà présents (binaire) : {plan.AlreadyPresentBinaryCount}\n" +
             $"  Contenus identiques (structurel) : {plan.AlreadyPresentStructuralCount}\n" +
             $"  Livres probablement identiques : {plan.ProbableMatchCount}\n" +
             $"  Ambigus : {plan.AmbiguousCount}\n" +
             $"  Conflits : {plan.ConflictCount}\n" +
             $"  Impossibles : {plan.ImpossibleCount}\n\n" +
-            "Seuls les nouveaux livres sont copiés dans KoboLibrary. Aucune écriture dans " +
-            "KoboReader.sqlite : Nickel importera les fichiers au prochain débranchement/rebranchement. " +
-            "Les livres déjà présents restent à leur emplacement actuel — aucun déplacement ni suppression. " +
-            "Les références SQL orphelines ou distantes ne bloquent aucun envoi.";
+            "Les nouveaux livres sont copiés dans KoboLibrary puis leurs métadonnées/couverture y sont intégrées. " +
+            "Pour les livres déjà présents : les métadonnées bibliographiques de la base Kobo sont mises à jour par le " +
+            "writer de remplacement contrôlé (sauvegarde vérifiée obligatoire), les métadonnées et la couverture sont " +
+            "intégrées dans l'EPUB de la liseuse (original sauvegardé sur le PC) et les caches de couverture Kobo sont " +
+            "mis à jour. Les données de lecture, annotations et progression ne sont jamais modifiées ; aucun livre " +
+            "n'est déplacé ni supprimé. Les références SQL orphelines ou distantes ne bloquent aucun envoi.";
+        if (metaPlan.Warnings.Count > 0)
+            recap += "\n\nAvertissements : " + string.Join(" ; ", metaPlan.Warnings);
 
-        if (plan.NewCount == 0)
+        if (plan.NewCount == 0 && metaPlan.ActionableCount == 0)
         {
             SyncSummaryText.Text = recap;
-            MessageBox.Show(this, recap + "\n\nAucun nouveau fichier à copier.",
+            MessageBox.Show(this, recap + "\n\nAucun nouveau fichier ni métadonnée/couverture à synchroniser.",
                 "Synchronisation", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
@@ -532,22 +550,64 @@ public partial class KoboSyncWindow : Window
         });
         try
         {
-            var result = await Task.Run(() => _sync.SynchronizeBooks(plan, device, progress));
-            var summary = result.FailedCount == 0
-                ? $"Copie terminée : {result.CopiedCount} fichier(s) copié(s) et vérifié(s) (taille + SHA-256), aucun échec. " +
-                  "Intégration Nickel non encore constatée — déconnectez/rebranchez la liseuse puis relancez « Diagnostic + import »."
-                : $"Copie terminée avec {result.FailedCount} échec(s) sur {result.Items.Count} tentative(s). " +
-                  "Intégration Nickel non encore constatée pour les fichiers non copiés.";
-            SyncResultText.Text += "\n" + summary + "\n";
-            foreach (var item in result.Items)
+            KoboFileSyncResult? fileResult = null;
+            if (plan.NewCount > 0)
             {
-                if (!item.Success)
-                    SyncResultText.Text += $"  ✗ « {item.Book.Title} » — échec de copie : {item.Message}\n";
-                else if (item.Kind == KoboPlacementKind.NewToSend)
-                    SyncResultText.Text += $"  ✓ « {item.Book.Title} » — {item.OutcomeLabel} " +
-                                           $"(SHA-256 {item.Sha256}, {item.SizeBytes} octets)\n";
-                else
-                    SyncResultText.Text += $"  • « {item.Book.Title} » — {item.OutcomeLabel}\n";
+                fileResult = await Task.Run(() => _sync.SynchronizeBooks(plan, device, progress));
+                var summary = fileResult.FailedCount == 0
+                    ? $"Copie terminée : {fileResult.CopiedCount} fichier(s) copié(s) et vérifié(s) (taille + SHA-256), aucun échec. " +
+                      "Intégration Nickel non encore constatée — déconnectez/rebranchez la liseuse puis relancez « Diagnostic + import »."
+                    : $"Copie terminée avec {fileResult.FailedCount} échec(s) sur {fileResult.Items.Count} tentative(s). " +
+                      "Intégration Nickel non encore constatée pour les fichiers non copiés.";
+                SyncResultText.Text += "\n" + summary + "\n";
+                foreach (var item in fileResult.Items)
+                {
+                    if (!item.Success)
+                        SyncResultText.Text += $"  ✗ « {item.Book.Title} » — échec de copie : {item.Message}\n";
+                    else if (item.Kind == KoboPlacementKind.NewToSend)
+                        SyncResultText.Text += $"  ✓ « {item.Book.Title} » — {item.OutcomeLabel} " +
+                                               $"(SHA-256 {item.Sha256}, {item.SizeBytes} octets)\n";
+                    else
+                        SyncResultText.Text += $"  • « {item.Book.Title} » — {item.OutcomeLabel}\n";
+                }
+
+                // Intègre métadonnées locales + couverture dans les nouveaux
+                // EPUB avant le scan Nickel (aucune base/cache à ce stade).
+                var embedItems = fileResult.Items;
+                var embedResult = await Task.Run(() => _sync.EmbedMetadataInNewFiles(embedItems));
+                if (embedResult.Items.Count > 0)
+                {
+                    SyncResultText.Text +=
+                        $"\nMétadonnées/couverture intégrées aux nouveaux EPUB : " +
+                        $"{embedResult.EpubUpdatedCount} mis à jour, {embedResult.FailedCount} échec(s).\n";
+                    foreach (var item in embedResult.Items)
+                        SyncResultText.Text +=
+                            $"  {(item.Success ? "✓" : "✗")} « {item.Title} » — {item.Message}\n";
+                }
+            }
+            else
+            {
+                SyncResultText.Text += "Aucun nouveau fichier à copier.\n";
+            }
+
+            if (metaPlan.ActionableCount > 0)
+            {
+                SyncProgressBar.Value = 0;
+                SyncResultText.Text += "\nMise à jour des métadonnées et couvertures des livres déjà présents :\n";
+                var metaProgress = new Progress<KoboMetadataSyncProgress>(p =>
+                {
+                    SyncProgressBar.Value = p.Total == 0 ? 0 : p.Index * 100.0 / p.Total;
+                    SyncResultText.Text += $"{p.Index}/{p.Total} « {p.Title} » — {p.Status}\n";
+                });
+                var metaResult = await Task.Run(() =>
+                    _sync.SynchronizeMetadataAndCovers(device, metaPlan, metaProgress));
+                SyncResultText.Text +=
+                    $"Métadonnées/couvertures : {metaResult.SuccessCount} livre(s) traité(s) — " +
+                    $"{metaResult.MetadataUpdatedCount} base Kobo, {metaResult.EpubUpdatedCount} EPUB, " +
+                    $"{metaResult.CoverUpdatedCount} couverture(s), {metaResult.FailedCount} échec(s).\n";
+                foreach (var item in metaResult.Items)
+                    SyncResultText.Text +=
+                        $"  {(item.Success ? "✓" : "✗")} « {item.Title} » — {item.Message}\n";
             }
 
             // Relecture indépendante immédiate du volume (lecture seule) pour

@@ -6,6 +6,25 @@ non testée sur une vraie Clara BW ne doit pas être présentée comme disponibl
 
 ## État réel du dépôt (vérifié)
 
+- **Synchronisation métadonnées + couverture (22/12/2026)** : « Synchroniser la
+  sélection / Tout synchroniser » (onglet Préparation transferts /
+  `KoboSyncWindow`) met à jour, pour les livres **nouveaux ET déjà présents**,
+  les métadonnées de la base Kobo via `KoboReplacementWriter` (writer de
+  remplacement contrôlé, sauvegarde vérifiée obligatoire — **jamais**
+  `KoboContentWriter`/WAL direct), réécrit métadonnées + couverture dans l'EPUB
+  de la liseuse (`EpubMetadataWriter`, original sauvegardé dans
+  `KoboBackups\EpubOriginals`) et les caches `.kobo-images`
+  (`KoboMetadataCoverSyncService` + `KoboCoverImageRenderer`, originaux
+  sauvegardés dans `KoboBackups\CoverCacheOriginals`). Les données de lecture
+  (progression, ReadStatus, annotations, mots) ne sont jamais modifiées ;
+  `DeviceWritesAllowed` reste `false` et `PushMetadata`/
+  `KoboMetadataSynchronizer`/`KoboCoverSynchronizer` lèvent toujours
+  `NotSupportedException` (anciens chemins non activés). Test réel du
+  22/12/2026 sur un livre (« Le Pumpkin Spice Café ») : base remplacée,
+  intégrité ok, progression 99 %/ReadStatus 2 conservés, aucun sidecar, EPUB +
+  3 caches mis à jour, sauvegardes créées ; affichage Nickel après reconnexion
+  à confirmer. Détail : `docs/kobo-synchronisation-metadonnees-couverture.md`.
+  Suite complète : **356 tests réussis / 356**.
 - Solution mono-projet applicatif : `KoboLibrary/KoboLibrary.csproj`,
   `net10.0-windows`, `WinExe`, `UseWPF`, nullable activé. Ne pas migrer vers
   WinUI/MAUI/Avalonia ou une app web sans demande explicite.
@@ -347,6 +366,15 @@ désactiver le nullable pour les faire disparaître.
   `Unknown` (table `content` absente) OU `Incompatible` (même une seule
   colonne utile manquante) = opération refusée, éléments manquants listés
   pour le rapport. Ne pas assouplir sans décision explicite.
+- Kobo — synchronisation métadonnées/couverture : ne jamais réactiver
+  l'écriture WAL directe (`KoboContentWriter`/`OpenForWrite`) qui a corrompu la
+  base le 19/12/2026 ; passer par `KoboReplacementWriter` (base),
+  `EpubMetadataWriter` (EPUB de la liseuse, original sauvegardé) et
+  `KoboMetadataCoverSyncService`/`KoboCoverImageRenderer` (caches
+  `.kobo-images` `.parsed` = JPEG, dimensions conservées, `N3_FULL` en niveaux
+  de gris). Toujours sauvegarder l'original avant remplacement et ne jamais
+  toucher aux données de lecture. Voir
+  `docs/kobo-synchronisation-metadonnees-couverture.md`.
 - Kobo — association lecture seule : outre `KoboBookMatcher` (seuil
   d'auto-lien 90), `KoboReadingDataImporter` associe par **identité binaire**
   (SHA-256 du fichier local == SHA-256 du fichier physique copié sur la
@@ -533,14 +561,17 @@ désactiver le nullable pour les faire disparaître.
   diagnostic lecture seule d'abord, inspecter le schéma réel plutôt que
   présumer un format, respecter l'éjection USB. **La phase lecture seule est
   implémentée et validée sur une Clara BW réelle (base de la liseuse
-  vérifiée inchangée, SHA-256) ; les écritures restent interdites
+  vérifiée inchangée, SHA-256) ; les écritures directes restent interdites
   (`NotSupportedException`) tant que `docs/kobo-rapport-ecriture.md` et
   `docs/kobo-rapport-lot-a.md` ne sont pas validés par l'utilisateur — et
   **l'approche par WAL externe est de surcroît invalidée par l'écriture réelle
   du 19/12/2026 (`docs/kobo-rapport-premiere-ecriture-reelle.md`) : lot A
-  NON activable en l'état, base corrompue puis restaurée.** Aucune écriture
-  sur les caches de couvertures ni sur ReadStatus avant observations
-  complètes sur la vraie liseuse.
+  direct NON activable, base corrompue puis restaurée.** Seule exception
+  activée le 22/12/2026 : la synchronisation métadonnées/couverture via
+  `KoboReplacementWriter` + `EpubMetadataWriter` + caches `.kobo-images`, avec
+  sauvegardes vérifiées obligatoires (voir
+  `docs/kobo-synchronisation-metadonnees-couverture.md`). ReadStatus et
+  données de lecture : toujours aucune écriture.
 - Prévoir MVVM quand la logique grandit : les ViewModels ne doivent pas accéder
   directement à SQLite ou aux API réseau.
 

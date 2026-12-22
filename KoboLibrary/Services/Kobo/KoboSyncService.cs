@@ -1,4 +1,5 @@
 ﻿using System.IO;
+using KoboLibrary.Data;
 using KoboLibrary.Models;
 
 namespace KoboLibrary.Services.Kobo;
@@ -45,6 +46,7 @@ public sealed class KoboSyncService
     private readonly Services.LibraryService _library;
     private readonly KoboCatalogService _catalog;
     private readonly KoboFileSyncService _fileSync;
+    private readonly KoboMetadataCoverSyncService _metadataCoverSync;
 
     public KoboSyncService(
         KoboDeviceDetector detector,
@@ -55,7 +57,8 @@ public sealed class KoboSyncService
         KoboReadingDataImporter importer,
         KoboSyncRepository local,
         KoboSyncHistoryService history,
-        Services.LibraryService library)
+        Services.LibraryService library,
+        IKoboReplacementWriter? metadataWriter = null)
     {
         _detector = detector;
         _connections = connections;
@@ -68,6 +71,11 @@ public sealed class KoboSyncService
         _library = library;
         _catalog = new KoboCatalogService(connections);
         _fileSync = new KoboFileSyncService(connections);
+        var journal = new KoboWriteJournalRepository(new LibraryDatabase(library.DatabasePath));
+        _metadataCoverSync = new KoboMetadataCoverSyncService(
+            connections,
+            metadataWriter ?? new KoboReplacementWriter(connections, backupService, journal),
+            backupService);
     }
 
     /// <summary>Inventaire des liseuses branchées.</summary>
@@ -251,6 +259,49 @@ public sealed class KoboSyncService
         => catalog is null
             ? KoboPlacement.Build(localBooks, [], device)
             : KoboPlacement.Build(localBooks, catalog, device);
+
+    /// <summary>Plan (lecture seule) des mises à jour de métadonnées et de
+    /// couverture pour les livres déjà présents sur la liseuse.</summary>
+    public KoboMetadataUpdatePlan BuildMetadataUpdatePlan(
+        KoboDeviceInfo device,
+        IReadOnlyList<Book> localBooks,
+        KoboCatalogReadResult catalog)
+        => _metadataCoverSync.BuildPlan(device, localBooks, catalog);
+
+    /// <summary>Applique les mises à jour de métadonnées/couverture des livres
+    /// déjà présents (writer de remplacement contrôlé + EPUB + caches Kobo,
+    /// avec sauvegardes vérifiées). Journalise dans l'historique local.</summary>
+    public KoboMetadataSyncResult SynchronizeMetadataAndCovers(
+        KoboDeviceInfo device,
+        KoboMetadataUpdatePlan plan,
+        IProgress<KoboMetadataSyncProgress>? progress = null)
+    {
+        var startedAt = DateTime.UtcNow.ToString("O");
+        var result = _metadataCoverSync.Apply(device, plan, progress);
+        var details =
+            $"Métadonnées et couvertures : {result.Items.Count} livre(s) traité(s) — " +
+            $"{result.MetadataUpdatedCount} base Kobo, {result.EpubUpdatedCount} EPUB, " +
+            $"{result.CoverUpdatedCount} cache(s) couverture, {result.FailedCount} échec(s).";
+        foreach (var item in result.Items)
+            details += $" « {item.Title} » : {(item.Success ? "ok" : "échec")} — {item.Message}.";
+        try
+        {
+            _history.AddEntry(device.DisplayLabel, "métadonnées+couvertures",
+                result.FailedCount > 0 ? "warning" : "success",
+                startedAt, DateTime.UtcNow.ToString("O"), details);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+            or Microsoft.Data.Sqlite.SqliteException)
+        {
+            // Historique local indisponible : le résultat détaillé reste retourné.
+        }
+        return result;
+    }
+
+    /// <summary>Intègre les métadonnées et la couverture locales dans les EPUB
+    /// qui viennent d'être copiés sur la liseuse (avant le scan Nickel).</summary>
+    public KoboMetadataSyncResult EmbedMetadataInNewFiles(IReadOnlyList<KoboFileSyncItemResult> copiedItems)
+        => _metadataCoverSync.EmbedInNewFiles(copiedItems);
 
     /// <summary>Exécute l'ENVOI des nouveaux fichiers uniquement (copie sur le
     /// volume, aucune écriture dans KoboReader.sqlite ; Nickel importera au

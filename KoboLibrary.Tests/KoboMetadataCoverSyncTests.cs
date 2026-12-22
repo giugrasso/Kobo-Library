@@ -1,0 +1,253 @@
+using System.IO;
+using KoboLibrary.Models;
+using KoboLibrary.Services;
+using KoboLibrary.Services.Epub;
+using KoboLibrary.Services.Kobo;
+using Microsoft.Data.Sqlite;
+using Xunit;
+
+namespace KoboLibrary.Tests;
+
+public class KoboMetadataCoverSyncTests : IDisposable
+{
+    private readonly string _root =
+        Path.Combine(Path.GetTempPath(), "kobolibrary-meta-cover-sync-" + Guid.NewGuid().ToString("N"));
+
+    public KoboMetadataCoverSyncTests() => Directory.CreateDirectory(_root);
+
+    private readonly List<IDisposable> _disposables = new();
+
+    public void Dispose()
+    {
+        foreach (var disposable in _disposables)
+        {
+            try { disposable.Dispose(); }
+            catch { /* nettoyage */ }
+        }
+        if (Directory.Exists(_root))
+        {
+            try { Directory.Delete(_root, recursive: true); }
+            catch (IOException) { }
+        }
+    }
+
+    private sealed class FakeReplacementWriter : IKoboReplacementWriter
+    {
+        public List<KoboReplacementRequest> Requests { get; } = new();
+        public KoboReplacementOutcome ReplaceMetadata(KoboReplacementRequest request)
+        {
+            Requests.Add(request);
+            return new KoboReplacementOutcome(true, "sync-test",
+                "remplacement simulé", ["Title", "Attribution", "Series", "SeriesNumber"],
+                [], "backup.sqlite", null, null);
+        }
+    }
+
+    // Deux PNG 1×1 valides et distincts (décodables par WPF Imaging).
+    private static readonly byte[] OldPng = Convert.FromBase64String(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==");
+    private static readonly byte[] LocalPng = Convert.FromBase64String(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==");
+
+    private static void ExecuteSql(string dbPath, string sql)
+    {
+        using var connection = new SqliteConnection($"Data Source={dbPath};Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
+    }
+
+    private sealed record Fixture(
+        KoboDeviceInfo Device,
+        string ContentId,
+        string DeviceEpubPath,
+        List<string> CacheFiles,
+        Book LocalBook,
+        FakeReplacementWriter Writer,
+        KoboMetadataCoverSyncService Service,
+        KoboCatalogReadResult Catalog,
+        string BackupFolder);
+
+    private Fixture CreateFixture(bool withCache = true)
+    {
+        var oldCover = OldPng;
+        var localCover = LocalPng;
+        var localCoverPath = Path.Combine(_root, "cover-local.png");
+        File.WriteAllBytes(localCoverPath, localCover);
+
+        var deviceBytes = EpubBuilder.Build(opfContent: """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
+              <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+                <dc:identifier id="uid">urn:uuid:meta-cover-test</dc:identifier>
+                <dc:title>Ancien titre liseuse</dc:title>
+                <dc:creator>Ancien auteur</dc:creator>
+                <dc:language>fr</dc:language>
+              </metadata>
+              <manifest>
+                <item id="coverimage" href="cover.png" media-type="image/png" properties="cover-image"/>
+              </manifest>
+              <spine/>
+            </package>
+            """, extraEntries: zip => EpubBuilder.AddBinaryEntry(zip, "OEBPS/cover.png", oldCover));
+
+        var builder = new KoboDatabaseBuilder();
+        _disposables.Add(builder);
+        const string contentId = "file:///mnt/onboard/KoboLibrary/Auteur/Titre/Titre.epub";
+        builder.AddBook(contentId, "Ancien titre liseuse", "Ancien auteur",
+            isbn: "urn:uuid:11111111-2222-3333-4444-555555555555",
+            createLocalFile: false);
+        var device = builder.Build();
+        var deviceEpubPath = Path.Combine(builder.DeviceDirectory, "KoboLibrary", "Auteur", "Titre", "Titre.epub");
+        Directory.CreateDirectory(Path.GetDirectoryName(deviceEpubPath)!);
+        File.WriteAllBytes(deviceEpubPath, deviceBytes);
+        ExecuteSql(builder.DatabasePath,
+            $"UPDATE content SET ImageId = 'img-test' WHERE ContentID = '{contentId}';");
+
+        var cacheFiles = new List<string>();
+        if (withCache)
+        {
+            var cacheDir = Path.Combine(KoboPlacement.DeviceRoot(device), ".kobo-images", "11", "22");
+            Directory.CreateDirectory(cacheDir);
+            var full = Path.Combine(cacheDir, "img-test - N3_LIBRARY_FULL.parsed");
+            var grid = Path.Combine(cacheDir, "img-test - N3_LIBRARY_GRID.parsed");
+            File.WriteAllBytes(full, KoboCoverImageRenderer.RenderJpeg(oldCover, 20, 30, false));
+            File.WriteAllBytes(grid, KoboCoverImageRenderer.RenderJpeg(oldCover, 10, 15, false));
+            cacheFiles.Add(full);
+            cacheFiles.Add(grid);
+        }
+
+        var connections = new KoboConnectionManager();
+        var schema = new KoboDatabaseInspector(connections).Inspect(device);
+        var catalog = new KoboCatalogService(connections).ReadCatalog(device, schema);
+
+        var localBook = new Book
+        {
+            Id = 1,
+            Title = "Titre local",
+            Author = "Auteur local",
+            Series = "Saga",
+            VolumeNumber = "2",
+            Isbn = "9782290353431",
+            CoverPath = localCoverPath,
+            KoboContentId = contentId,
+            FilePath = Path.Combine(_root, "local.epub"),
+        };
+        File.WriteAllBytes(localBook.FilePath, deviceBytes);
+
+        var backupFolder = Path.Combine(_root, "backups");
+        var backup = new KoboBackupService(connections, backupFolder);
+        var writer = new FakeReplacementWriter();
+        var service = new KoboMetadataCoverSyncService(connections, writer, backup);
+        return new Fixture(device, contentId, deviceEpubPath, cacheFiles, localBook, writer, service,
+            catalog, backupFolder);
+    }
+
+    [Fact]
+    public void PlanDetecteMetadonneesEpubEtCouvertureDifferentes()
+    {
+        var f = CreateFixture();
+
+        var plan = f.Service.BuildPlan(f.Device, [f.LocalBook], f.Catalog);
+
+        var entry = Assert.Single(plan.Entries);
+        Assert.True(entry.MetadataDiffers);
+        Assert.True(entry.EpubDiffers);
+        Assert.True(entry.CoverDiffers);
+        Assert.Equal("img-test", entry.ImageId);
+        Assert.Equal(f.ContentId, entry.ContentId);
+    }
+
+    [Fact]
+    public void ApplyMetAJourEpubCouvertureEtAppelleLeWriterDeRemplacement()
+    {
+        var f = CreateFixture();
+        var plan = f.Service.BuildPlan(f.Device, [f.LocalBook], f.Catalog);
+        var localCover = File.ReadAllBytes(f.LocalBook.CoverPath!);
+
+        var result = f.Service.Apply(f.Device, plan);
+
+        var item = Assert.Single(result.Items);
+        Assert.True(item.Success, item.Message);
+        Assert.True(item.MetadataUpdated);
+        Assert.True(item.EpubUpdated);
+        Assert.True(item.CoverUpdated);
+        Assert.Equal(0, result.FailedCount);
+
+        // Le writer de remplacement contrôlé est passé par le service, avec
+        // le bon ContentID et les métadonnées locales.
+        var request = Assert.Single(f.Writer.Requests);
+        Assert.Equal(f.ContentId, request.Book.KoboContentId);
+        Assert.Equal("Titre local", request.Book.Title);
+        Assert.Equal("Auteur local", request.Book.Author);
+        Assert.Equal("Saga", request.Book.Series);
+        Assert.Equal("2", request.Book.VolumeNumber);
+
+        // EPUB de la liseuse réécrit avec les métadonnées + couverture locales.
+        var meta = new EpubService().ReadMetadata(f.DeviceEpubPath);
+        Assert.Equal("Titre local", meta.Title);
+        Assert.Equal(new[] { "Auteur local" }, meta.Authors);
+        Assert.Equal("Saga", meta.Series);
+        Assert.Equal("2", meta.VolumeNumber);
+        Assert.Equal(localCover, meta.CoverImage);
+
+        // Caches de couverture réécrits aux mêmes dimensions.
+        var expectedFull = KoboCoverImageRenderer.RenderJpeg(localCover, 20, 30, false);
+        var expectedGrid = KoboCoverImageRenderer.RenderJpeg(localCover, 10, 15, false);
+        Assert.Equal(expectedFull, File.ReadAllBytes(f.CacheFiles[0]));
+        Assert.Equal(expectedGrid, File.ReadAllBytes(f.CacheFiles[1]));
+
+        // Originaux sauvegardés sur le PC avant remplacement.
+        Assert.True(Directory.Exists(Path.Combine(f.BackupFolder, "EpubOriginals")));
+        Assert.True(Directory.Exists(Path.Combine(f.BackupFolder, "CoverCacheOriginals")));
+        Assert.NotEmpty(Directory.GetFiles(Path.Combine(f.BackupFolder, "EpubOriginals"), "*.epub",
+            SearchOption.AllDirectories));
+        Assert.NotEmpty(Directory.GetFiles(Path.Combine(f.BackupFolder, "CoverCacheOriginals"), "*.parsed",
+            SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public void PlanVideQuandToutEstDejaConforme()
+    {
+        var f = CreateFixture();
+        var plan = f.Service.BuildPlan(f.Device, [f.LocalBook], f.Catalog);
+        f.Service.Apply(f.Device, plan);
+        // Le fichier local doit correspondre à ce qui est maintenant sur la
+        // liseuse pour la comparaison d'identité binaire, mais le lien ContentID
+        // suffit ici : on relit le catalogue et on replanifie.
+        var connections = new KoboConnectionManager();
+        var schema = new KoboDatabaseInspector(connections).Inspect(f.Device);
+        var catalog = new KoboCatalogService(connections).ReadCatalog(f.Device, schema);
+        // Le writer est simulé : la base n'a pas réellement changé, on ignore
+        // donc le diff de métadonnées base pour ce test ; on vérifie l'absence
+        // de diff EPUB/couverture/cache.
+        var plan2 = f.Service.BuildPlan(f.Device, [f.LocalBook], catalog);
+        var entry = Assert.Single(plan2.Entries);
+        Assert.False(entry.EpubDiffers);
+        Assert.False(entry.CoverDiffers);
+    }
+
+    [Fact]
+    public void EmbedInNewFilesMetAJourUnNouvelEpubSansToucherLaSource()
+    {
+        var f = CreateFixture(withCache: false);
+        // Destination = copie du nouvel EPUB (ancien OPF/couverture) sur le volume.
+        var destination = Path.Combine(_root, "nouveau-sur-liseuse.epub");
+        File.Copy(f.DeviceEpubPath, destination);
+        var sourceMetaBefore = new EpubService().ReadMetadata(f.DeviceEpubPath);
+        var item = new KoboFileSyncItemResult(
+            f.LocalBook, true, KoboPlacementKind.NewToSend, "copié", destination);
+
+        var result = f.Service.EmbedInNewFiles([item]);
+
+        var updated = Assert.Single(result.Items);
+        Assert.True(updated.Success, updated.Message);
+        Assert.True(updated.EpubUpdated);
+        var meta = new EpubService().ReadMetadata(destination);
+        Assert.Equal("Titre local", meta.Title);
+        Assert.Equal(File.ReadAllBytes(f.LocalBook.CoverPath!), meta.CoverImage);
+        // Le fichier source (liseuse fictive) n'a pas été touché par l'embed.
+        Assert.Equal(sourceMetaBefore.Title, new EpubService().ReadMetadata(f.DeviceEpubPath).Title);
+    }
+}

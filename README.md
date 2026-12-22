@@ -146,8 +146,8 @@ même niveau de confidentialité qu'une variable d'environnement Windows.
   d'outils. La progression reste consultable sans liseuse ; la liseuse reste la
   source de référence (une valeur locale plus récente n'écrase jamais une
   valeur liseuse fiable).
-- **Catalogue physique réel et synchronisation des nouveaux livres (lecture
-  seule vis-à-vis de la base Kobo)** : le nombre de livres sur la liseuse est
+- **Catalogue physique réel et synchronisation des livres (nouveaux ET déjà
+  présents)** : le nombre de livres sur la liseuse est
   énuméré depuis le système de fichiers du volume (`.epub`/`.kepub.epub`, hors
   `.kobo`), jamais déduit des lignes SQL. `KoboCatalogReadResult` distingue
   `PhysicalBooks`, `KoboDatabaseBooks`, `MatchedBooks`, `OrphanedEntries`,
@@ -167,7 +167,14 @@ même niveau de confidentialité qu'une variable d'environnement Windows.
   candidats crédibles → « Ambigu », aucun → « Nouveau ». Une copie vérifiée
   est annoncée « Copié sur la liseuse — intégration Nickel non encore
   constatée » ; Nickel importe les nouveaux fichiers à son prochain scan USB.
-  **Aucune écriture dans `KoboReader.sqlite`**. Détail :
+  **Synchronisation des métadonnées et couvertures (22/12/2026)** : pour tous
+  les livres (y compris déjà présents), la synchronisation met à jour les
+  métadonnées bibliographiques de la base Kobo via le writer de remplacement
+  contrôlé (`KoboReplacementWriter`, sauvegarde vérifiée obligatoire), réécrit
+  métadonnées + couverture dans l'EPUB de la liseuse (original sauvegardé) et
+  les caches de couverture `.kobo-images` (originaux sauvegardés) ; les
+  données de lecture (progression, ReadStatus, annotations) ne sont jamais
+  modifiées. Détail : `docs/kobo-synchronisation-metadonnees-couverture.md`,
   `docs/kobo-synchronisation.md` et `docs/kobo-rapport-diagnostic-6-11.md`.
 - **Gestion de la liseuse Kobo (lecture seule pour la base)** — bouton « 📱
   Gestion de la liseuse Kobo… » de la sidebar. Un bandeau explicite indique :

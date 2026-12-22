@@ -161,7 +161,7 @@ public class KoboCatalogTests : IDisposable
         var plan = KoboTransferPlanner.Build([localMatched, localEmptySeries, localAbsent], catalog);
 
         Assert.Contains("lecture seule", plan.Disclaimer, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("DeviceWritesAllowed = false", plan.Disclaimer);
+        Assert.Contains("métadonnées", plan.Disclaimer, StringComparison.OrdinalIgnoreCase);
 
         var metadata = Assert.Single(plan.Items, i => i.Kind == KoboTransferPlanner.KindMetadata);
         Assert.Equal(1, metadata.LocalBookId);

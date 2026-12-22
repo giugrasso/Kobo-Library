@@ -38,8 +38,10 @@ public sealed record KoboTransferPlan(
 public static class KoboTransferPlanner
 {
     public const string DisclaimerText =
-        "Préparation en lecture seule : aucune écriture ni transfert n'est exécuté. " +
-        "Les écritures sur la liseuse restent désactivées (DeviceWritesAllowed = false).";
+        "Préparation en lecture seule : le plan sert à vérifier les écarts. " +
+        "Les mises à jour de métadonnées et de couverture s'exécutent par « Synchroniser la sélection / Tout synchroniser » " +
+        "(writer de remplacement contrôlé, sauvegarde vérifiée obligatoire) ; " +
+        "les données de lecture (progression, ReadStatus, annotations, mots) restent en lecture seule.";
 
     public const string KindMetadata = "metadonnees";
     public const string KindLocalAbsent = "livre-absent";
