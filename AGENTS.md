@@ -347,6 +347,20 @@ désactiver le nullable pour les faire disparaître.
   `Unknown` (table `content` absente) OU `Incompatible` (même une seule
   colonne utile manquante) = opération refusée, éléments manquants listés
   pour le rapport. Ne pas assouplir sans décision explicite.
+- Kobo — association lecture seule : outre `KoboBookMatcher` (seuil
+  d'auto-lien 90), `KoboReadingDataImporter` associe par **identité binaire**
+  (SHA-256 du fichier local == SHA-256 du fichier physique copié sur la
+  liseuse, cas unique des deux côtés) — preuve forte qui contourne les
+  métadonnées liseuse non fiables (`ISBN` = `calibre:…`, `urn:uuid:…`, ASIN,
+  titres suffixés, fichiers réorganisés). `KoboBookMatcher.IsbnKey` n'accepte
+  que 10 ou 13 chiffres (X final admis) et rejette le reste : ne jamais
+  comparer un ISBN local à un UUID/identifiant Calibre. Un lien Kobo connu
+  n'est JAMAIS relinké tant que son ContentID existe sur la liseuse (conflit
+  conservé) ; s'il est totalement absent du catalogue et qu'une identité
+  binaire est prouvée, il est remplacé (note « lien obsolète remplacé » dans
+  le résultat). Vérifié sur la base réelle du 22/12/2026 : 17/17 livres
+  associés par SHA-256, progression visible (3 livres en cours), l'ancien
+  état « La psy terminé » appartenait à une entrée supprimée de la liseuse.
 - Kobo — comparaison ISBN : `KoboBookMatcher.Normalize` remplace la
   ponctuation par des espaces, donc « 978-2-290-35343-1 » ≠
   « 9782290353431 » après normalisation. La comparaison passe par

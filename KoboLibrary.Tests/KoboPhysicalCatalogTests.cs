@@ -79,6 +79,52 @@ public class KoboPhysicalCatalogTests : IDisposable
     }
 
     [Fact]
+    public void IdentiteBinaireAssocieLeLivreEtRemplaceUnLienObsolete()
+    {
+        // Scénario réel du 22/12/2026 : les EPUB copiés par KoboLibrary sur la
+        // liseuse ont changé de chemin/ContentID et la colonne ISBN contient un
+        // UUID. Le fichier étant identique octet pour octet, l'association est
+        // certaine et l'ancien lien obsolète (absent de la liseuse) est remplacé.
+        using var builder = new KoboDatabaseBuilder();
+        var bytes = EpubBuilder.BuildBook("Titre sur la liseuse", "uid-identite-binaire");
+        var deviceFile = Path.Combine(builder.DeviceDirectory, "KoboLibrary", "Auteur", "Titre", "Titre.epub");
+        Directory.CreateDirectory(Path.GetDirectoryName(deviceFile)!);
+        File.WriteAllBytes(deviceFile, bytes);
+        const string contentId = "file:///mnt/onboard/KoboLibrary/Auteur/Titre/Titre.epub";
+        builder.AddBook(contentId, "Titre sur la liseuse", "Auteur",
+            isbn: "urn:uuid:d534317a-9a78-4cc8-8fd5-824a806b06a4",
+            percentRead: 42, readStatus: 1, dateLastRead: "2026-12-22T10:00:00Z",
+            createLocalFile: false);
+        var device = builder.Build();
+
+        var library = CreateLibrary();
+        var localPath = Path.Combine(library.LibraryRoot, "Titre local.epub");
+        File.WriteAllBytes(localPath, bytes);
+        var added = library.Books.Add(new Book
+        {
+            Title = "Titre local différent",
+            Author = "Auteur local",
+            Isbn = "9782290353431",
+            FilePath = localPath,
+            KoboContentId = "file:///mnt/onboard/Ancien/emplacement-disparu.kepub.epub",
+        });
+        var (service, _) = CreateSyncService(library);
+
+        var result = service.RunReadOnlySync(device);
+
+        Assert.True(result.Success, result.Message);
+        var link = Assert.Single(result.Import!.AutoLinks);
+        Assert.Equal(added.Id, link.Key);
+        Assert.Equal(contentId, link.Value);
+        var book = Assert.Single(library.Books.GetAll());
+        Assert.Equal(contentId, book.KoboContentId); // lien obsolète remplacé
+        var state = new KoboSyncRepository(new LibraryDatabase(library.DatabasePath))
+            .GetReadingState(contentId);
+        Assert.NotNull(state);
+        Assert.Equal(42, state!.PercentRead);
+    }
+
+    [Fact]
     public void SixFichiersPhysiquesEtOnzeEntreesSql_ComptagePhysiqueIssuDuSystemeDeFichiers()
     {
         using var builder = new KoboDatabaseBuilder();

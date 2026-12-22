@@ -104,14 +104,28 @@ public sealed class KoboSyncService
             // introuvables et entrées indéterminées restent importés
             // (progression/annotations conservées) sans auto-association.
             var catalog = _catalog.ReadCatalog(device, schema);
-            var import = _importer.Import(device, schema, _local, _library.Books.GetAll(), catalog.Books);
+            var import = _importer.Import(device, schema, _local, _library.Books.GetAll(), catalog);
             var now = DateTime.UtcNow.ToString("O");
             var conflictMessages = new List<string>(import.Conflicts);
+            var staleLinkNotes = new List<string>();
+
+            // ContentID encore présents sur la liseuse (livres et contenus
+            // techniques) : sert à distinguer un lien vivant d'un lien obsolète.
+            var catalogContentIds = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var entry in catalog.Books)
+                catalogContentIds.Add(entry.ContentId);
+            foreach (var technical in catalog.Technical)
+                catalogContentIds.Add(technical.ContentId);
 
             // État de synchronisation des ouvrages liés (badge ⟳ Kobo).
-            // L'identifiant Kobo connu est JAMAIS relinké : un identifiant
-            // différent proposé = conflit de lien, présenté à l'utilisateur —
-            // la valeur existante est conservée.
+            // L'identifiant Kobo connu est JAMAIS relinké tant qu'il existe sur
+            // la liseuse : un identifiant différent proposé = conflit de lien,
+            // présenté à l'utilisateur — la valeur existante est conservée.
+            // En revanche un lien obsolète (ContentID absent de la liseuse :
+            // livres supprimés/déplacés/recopiés sous un autre chemin) peut
+            // être remplacé par le lien à preuve forte de l'import (fichier
+            // identique vérifié par SHA-256), sinon la progression ne pourrait
+            // jamais être rattachée à nouveau.
             var warnings = import.Warnings.Count;
             foreach (var book in _library.Books.GetAll())
             {
@@ -120,13 +134,26 @@ public sealed class KoboSyncService
                     if (!string.IsNullOrWhiteSpace(book.KoboContentId) &&
                         !string.Equals(book.KoboContentId, contentId, StringComparison.Ordinal))
                     {
-                        var reason = $"un identifiant Kobo différent est déjà connu pour cet ouvrage " +
-                            $"({book.KoboContentId}) — lien conservé, association à vérifier";
-                        _local.RecordConflict(new KoboSyncConflict(
-                            0, contentId, book.Id, KoboConflictKinds.Link, book.Title,
-                            book.KoboContentId, contentId, "", "", reason, now, Resolved: false));
-                        conflictMessages.Add($"« {book.Title} » : {reason}.");
-                        continue;
+                        // Seule une preuve d'identité binaire (fichier local
+                        // identique au fichier physique de la liseuse) peut
+                        // remplacer un lien connu — et uniquement si l'ancien
+                        // ContentID n'existe plus du tout sur la liseuse.
+                        var strongIdentity = import.BinaryIdentityBookIds?.Contains(book.Id) == true;
+                        var knownLinkPresent = catalogContentIds.Contains(book.KoboContentId);
+                        if (!(strongIdentity && !knownLinkPresent))
+                        {
+                            var reason = $"un identifiant Kobo différent est déjà connu pour cet ouvrage " +
+                                $"({book.KoboContentId}) — lien conservé, association à vérifier";
+                            _local.RecordConflict(new KoboSyncConflict(
+                                0, contentId, book.Id, KoboConflictKinds.Link, book.Title,
+                                book.KoboContentId, contentId, "", "", reason, now, Resolved: false));
+                            conflictMessages.Add($"« {book.Title} » : {reason}.");
+                            continue;
+                        }
+
+                        staleLinkNotes.Add(
+                            $"« {book.Title} » : lien obsolète remplacé « {book.KoboContentId} » → " +
+                            $"« {contentId} » (l'ancien n'existe plus sur la liseuse ; fichier identique vérifié par SHA-256)");
                     }
 
                     var hasIssues = warnings > 0 || conflictMessages.Count > 0;
@@ -173,6 +200,8 @@ public sealed class KoboSyncService
                 details += " Catalogue : " + string.Join(" ; ", catalog.Warnings);
             if (conflictMessages.Count > 0)
                 details += " Conflits : " + string.Join(" ; ", conflictMessages);
+            if (staleLinkNotes.Count > 0)
+                details += " Liens mis à jour : " + string.Join(" ; ", staleLinkNotes);
 
             _history.AddEntry(device.DisplayLabel, "diagnostic+import",
                 warnings > 0 || conflictMessages.Count > 0 ? "warning" : "success", startedAt, now, details);

@@ -137,6 +137,13 @@ public static class KoboBookMatcher
 
         // ISBN : le plus fiable quand les deux côtés le renseignent.
         // Clé dédiée : chiffres et X uniquement (les tirets/espaces sont ignorés).
+        // La colonne ISBN des livres sideloadés de la vraie liseuse contient
+        // souvent un identifiant Calibre/UUID/ASIN : IsbnKey ne le prend pour
+        // un ISBN que s'il en a réellement la forme (10 ou 13 chiffres).
+        var localTitle = Normalize(local.Title);
+        var deviceTitle = Normalize(device.Title);
+        var localAuthor = Normalize(local.Author);
+        var deviceAuthor = Normalize(device.Author);
         var localIsbn = IsbnKey(local.Isbn);
         var deviceIsbn = IsbnKey(device.Isbn);
         if (localIsbn.Length > 0 && deviceIsbn.Length > 0)
@@ -146,9 +153,16 @@ public static class KoboBookMatcher
 
             // Éditions différentes : jamais associé automatiquement, même si
             // le titre et l'auteur correspondent — deux ISBN distincts sont
-            // deux éditions distinctes.
-            return new(local.Id, local.Title, device.ContentId, device.Title, 40,
-                "ISBN différents — édition différente (association automatique refusée)");
+            // deux éditions distinctes. La suggestion « édition différente »
+            // n'a de sens que pour le même ouvrage (titre + auteur identiques) :
+            // des livres sans rapport ne doivent pas être rapprochés au seul
+            // motif que leurs ISBN diffèrent.
+            if (localTitle.Length > 0 && localTitle == deviceTitle &&
+                localAuthor.Length > 0 && localAuthor == deviceAuthor)
+                return new(local.Id, local.Title, device.ContentId, device.Title, 40,
+                    "ISBN différents — édition différente (association automatique refusée)");
+
+            return new(local.Id, local.Title, device.ContentId, device.Title, 0, "");
         }
 
         // Nom de fichier (livres sideloadés) : base du ContentID vs fichier
@@ -168,11 +182,6 @@ public static class KoboBookMatcher
                     : new(local.Id, local.Title, device.ContentId, device.Title, 90, "nom de fichier identique");
             }
         }
-
-        var localTitle = Normalize(local.Title);
-        var deviceTitle = Normalize(device.Title);
-        var localAuthor = Normalize(local.Author);
-        var deviceAuthor = Normalize(device.Author);
 
         if (localTitle.Length > 0 && localTitle == deviceTitle &&
             localAuthor.Length > 0 && localAuthor == deviceAuthor)
@@ -237,15 +246,28 @@ public static class KoboBookMatcher
         if (string.IsNullOrWhiteSpace(isbn))
             return "";
 
-        var builder = new StringBuilder(isbn.Length);
-        foreach (var c in isbn)
+        var trimmed = isbn.Trim();
+        if (trimmed.StartsWith("urn:isbn:", StringComparison.OrdinalIgnoreCase))
+            trimmed = trimmed["urn:isbn:".Length..];
+        else if (trimmed.StartsWith("isbn:", StringComparison.OrdinalIgnoreCase))
+            trimmed = trimmed["isbn:".Length..];
+
+        var builder = new StringBuilder(trimmed.Length);
+        foreach (var c in trimmed)
         {
             if (char.IsDigit(c))
                 builder.Append(c);
-            else if ((c == 'X' || c == 'x') && builder.Length > 0)
+            else if (c == 'X' || c == 'x')
                 builder.Append('X');
+            else if (c is '-' or ' ' or '\t')
+                continue;
+            else
+                return ""; // lettre ou autre : pas un ISBN (calibre:…, urn:uuid:…, ASIN…)
         }
-        return builder.ToString();
+
+        var key = builder.ToString();
+        // Un ISBN comporte 10 ou 13 caractères (X final admis pour ISBN-10).
+        return key.Length is 10 or 13 ? key : "";
     }
 
     /// <summary>Normalisation pour comparaison : minuscules, accents retirés,

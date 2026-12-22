@@ -645,6 +645,44 @@ public class KoboBookMatcherTests
     }
 
     [Fact]
+    public void IsbnKeyIgnoreLesFaussesValeursDeLaLiseuse()
+    {
+        // La colonne ISBN réelle des livres sideloadés contient souvent un
+        // identifiant Calibre, un UUID ou un ASIN, pas un ISBN.
+        Assert.Equal("", KoboBookMatcher.IsbnKey("urn:uuid:d534317a-9a78-4cc8-8fd5-824a806b06a4"));
+        Assert.Equal("", KoboBookMatcher.IsbnKey("84375a0d-b9df-45e6-9b6c-1e8a305981cf"));
+        Assert.Equal("", KoboBookMatcher.IsbnKey("calibre:50055"));
+        Assert.Equal("", KoboBookMatcher.IsbnKey("B0DZ2K4HKC"));
+        // Vrais ISBN conservés (10 ou 13 chiffres, tirets/espaces ignorés).
+        Assert.Equal("9782290353431", KoboBookMatcher.IsbnKey("978-2-290-35343-1"));
+        Assert.Equal("0306406152", KoboBookMatcher.IsbnKey("0-306-40615-2"));
+        Assert.Equal("9782290353431", KoboBookMatcher.IsbnKey("urn:isbn:978-2-290-35343-1"));
+    }
+
+    [Fact]
+    public void FausseValeurIsbnLiseuseNAEmpechePasLaSuggestionTitreAuteur()
+    {
+        var device = new[] { new DeviceBook("g1", "Le Pumpkin Spice Café", "Laurie Gilmore", "calibre:104") };
+        var (autoLinks, suggestions) = KoboBookMatcher.Match(
+            [Local("Le Pumpkin Spice Café", "Laurie Gilmore", "9791033921363")], device);
+
+        Assert.Empty(autoLinks);
+        var suggestion = Assert.Single(suggestions);
+        Assert.Equal(80, suggestion.Score);
+    }
+
+    [Fact]
+    public void IsbnValidesDifferentsSansMemeTitreNeProduitAucuneSuggestion()
+    {
+        var device = new[] { new DeviceBook("g1", "Un autre livre", "Autre auteur", "9782222222227") };
+        var (autoLinks, suggestions) = KoboBookMatcher.Match(
+            [Local("Mon titre", "Mon auteur", "9782290353431")], device);
+
+        Assert.Empty(autoLinks);
+        Assert.Empty(suggestions);
+    }
+
+    [Fact]
     public void NomDeFichierSideloadeLienAutomatique()
     {
         var device = new[] { new DeviceBook(

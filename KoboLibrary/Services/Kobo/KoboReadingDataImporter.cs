@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO;
 using KoboLibrary.Models;
 
 namespace KoboLibrary.Services.Kobo;
@@ -14,7 +15,11 @@ public sealed record KoboImportReport(
     IReadOnlyDictionary<long, string> AutoLinks,
     IReadOnlyList<KoboMatchSuggestion> Suggestions,
     IReadOnlyList<string> Warnings,
-    IReadOnlyList<string> Conflicts);
+    IReadOnlyList<string> Conflicts,
+    /// <summary>Ouvrages associés par identité binaire (fichier identique
+    /// octet pour octet, SHA-256 vérifié) — preuve forte, seule autorisée à
+    /// remplacer un lien Kobo connu devenu obsolète (absent de la liseuse).</summary>
+    IReadOnlySet<long>? BinaryIdentityBookIds = null);
 
 /// <summary>
 /// Importe DEpuis la liseuse (lecture seule) : état de lecture (progression,
@@ -41,7 +46,7 @@ public sealed class KoboReadingDataImporter
         KoboSchemaReport schema,
         KoboSyncRepository local,
         IReadOnlyList<Book> localBooks,
-        IReadOnlyList<KoboCatalogBook>? catalog = null)
+        KoboCatalogReadResult? catalog = null)
     {
         _connections.EnsureDevicePresent(device);
 
@@ -70,6 +75,7 @@ public sealed class KoboReadingDataImporter
         // Les états de lecture/annotations de toutes les entrées restent
         // importés (métadonnées et progression conservées).
         HashSet<string>? presentContentIds = catalog?
+            .Books
             .Where(b => b.Status == KoboCatalogItemStatus.PresentOnDevice)
             .Select(b => b.ContentId)
             .ToHashSet(StringComparer.Ordinal);
@@ -77,7 +83,22 @@ public sealed class KoboReadingDataImporter
             .Where(r => presentContentIds is null || presentContentIds.Contains(r.ContentId))
             .Select(r => new DeviceBook(r.ContentId, r.Title, r.Author, r.Isbn))
             .ToList();
-        var (autoLinks, suggestions) = KoboBookMatcher.Match(localBooks, deviceBooks);
+        // Association à preuve forte : fichier local et fichier physique de la
+        // liseuse strictement identiques (même SHA-256 binaire), même quand
+        // les métadonnées ont changé (ISBN liseuse = UUID/calibre, titre
+        // suffixé, dossier réorganisé). Ce sont les copies déposées par
+        // KoboLibrary : l'identité du contenu est une preuve, pas une
+        // ressemblance de titre.
+        var strongLinks = FindBinaryIdentityLinks(localBooks, catalog);
+        var matcherLocalBooks = strongLinks.Count == 0
+            ? localBooks
+            : localBooks.Where(b => !strongLinks.ContainsKey(b.Id)).ToList();
+        var (matcherAutoLinks, suggestions) = KoboBookMatcher.Match(matcherLocalBooks, deviceBooks);
+        var autoLinks = new Dictionary<long, string>(matcherAutoLinks);
+        foreach (var (bookId, contentId) in strongLinks)
+            autoLinks[bookId] = contentId;
+        if (strongLinks.Count > 0)
+            suggestions = suggestions.Where(s => !autoLinks.ContainsKey(s.LocalBookId)).ToList();
 
         var now = DateTime.UtcNow.ToString("O");
         var stateCount = 0;
@@ -152,11 +173,70 @@ public sealed class KoboReadingDataImporter
             wordCount++;
         }
 
-        return new KoboImportReport(stateCount, annotationCount, wordCount, autoLinks, suggestions, warnings, conflicts);
+        return new KoboImportReport(stateCount, annotationCount, wordCount, autoLinks, suggestions, warnings, conflicts,
+            strongLinks.Keys.ToHashSet());
     }
 
     private static string Truncate(string value, int maximum) =>
         value.Length <= maximum ? value : value[..maximum] + "…";
+
+    /// <summary>Associations fortes livre local ↔ entrée Kobo physiquement
+    /// présente : même SHA-256 binaire que le fichier de la liseuse (copie
+    /// exacte). Un contenu en double d'un côté ou de l'autre (plusieurs
+    /// fichiers identiques) est ambigu et n'est jamais associé.</summary>
+    private static Dictionary<long, string> FindBinaryIdentityLinks(
+        IReadOnlyList<Book> localBooks, KoboCatalogReadResult? catalog)
+    {
+        var result = new Dictionary<long, string>();
+        if (catalog is null || catalog.MatchedBooks.Count == 0)
+            return result;
+
+        var deviceByHash = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var match in catalog.MatchedBooks)
+        {
+            if (match.DatabaseBook.Status != KoboCatalogItemStatus.PresentOnDevice)
+                continue;
+            var hash = match.PhysicalBook.BinarySha256;
+            if (string.IsNullOrWhiteSpace(hash))
+                continue;
+            if (deviceByHash.ContainsKey(hash))
+                deviceByHash[hash] = null; // plusieurs fichiers liseuse identiques : ambigu
+            else
+                deviceByHash[hash] = match.DatabaseBook.ContentId;
+        }
+        if (deviceByHash.Count == 0)
+            return result;
+
+        var localByHash = new Dictionary<string, List<long>>(StringComparer.OrdinalIgnoreCase);
+        var hashByBook = new Dictionary<long, string>();
+        foreach (var book in localBooks)
+        {
+            if (string.IsNullOrWhiteSpace(book.FilePath) || !File.Exists(book.FilePath))
+                continue;
+            string hash;
+            try
+            {
+                hash = LibraryService.ComputeSha256(book.FilePath);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                continue;
+            }
+            if (!localByHash.TryGetValue(hash, out var ids))
+                localByHash[hash] = ids = [];
+            ids.Add(book.Id);
+            hashByBook[book.Id] = hash;
+        }
+
+        foreach (var (bookId, hash) in hashByBook)
+        {
+            if (localByHash[hash].Count != 1)
+                continue; // plusieurs livres locaux identiques : ambigu
+            if (deviceByHash.TryGetValue(hash, out var contentId) && contentId is not null)
+                result[bookId] = contentId;
+        }
+        return result;
+    }
 
     private static long MatchBookId(IReadOnlyDictionary<long, string> autoLinks, string contentId)
     {
