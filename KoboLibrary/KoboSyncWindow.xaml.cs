@@ -398,8 +398,9 @@ public partial class KoboSyncWindow : Window
                 }
                 var pendingPrefix = secondPassPending
                     ? "⚠ UNE SECONDE PASSE EST REQUISE : des fichiers/EPUB ont été modifiés. Débranchez la liseuse, " +
-                      "laissez l'import Nickel se terminer, rebranchez, puis relancez « Synchroniser » pour réappliquer " +
-                      "séries et métadonnées de base (aucun EPUB ne sera modifié).\n"
+                      "laissez l'import Nickel se terminer, ÉTEIGNEZ COMPLÈTEMENT la liseuse puis RALLUMEZ-LA, " +
+                      "rebranchez, puis relancez « Synchroniser » pour réappliquer séries et métadonnées de base " +
+                      "(aucun EPUB ne sera modifié).\n"
                     : "";
                 var localBooks = _library.Books.GetAll();
                 if (catalog is null)
@@ -552,8 +553,9 @@ public partial class KoboSyncWindow : Window
                      "(séries/auteurs) — aucun fichier ni EPUB modifié, donc pas de réimport Kobo.";
         else if (plan.NewCount > 0 || metaPlan.EpubUpdateCount > 0 || metaPlan.CoverUpdateCount > 0)
             recap += "\n\nAprès cette synchronisation : débranchez la liseuse, laissez l'import Nickel se terminer, " +
-                     "rebranchez puis relancez « Synchroniser » une seconde fois (mise à jour base uniquement) " +
-                     "pour réappliquer séries et métadonnées de base que Nickel réinitialise.";
+                     "ÉTEIGNEZ COMPLÈTEMENT la liseuse puis RALLUMEZ-LA, rebranchez puis relancez « Synchroniser » " +
+                     "une seconde fois (mise à jour base uniquement) pour réappliquer séries et métadonnées de base " +
+                     "que Nickel réinitialise.";
 
         if (plan.NewCount == 0 && metaPlan.ActionableCount == 0)
         {
@@ -655,8 +657,9 @@ public partial class KoboSyncWindow : Window
                     _library.Settings.Set(SettingsRepository.KoboSyncSecondPassPending, "1");
                     SyncResultText.Text +=
                         "\n⚠ IMPORTANT — Des fichiers/EPUB ont été modifiés : débranchez la liseuse, laissez " +
-                        "l'import Nickel se terminer complètement, rebranchez, puis relancez « Synchroniser ». " +
-                        "Cette seconde passe réappliquera séries et métadonnées de base sans modifier les EPUB.\n";
+                        "l'import Nickel se terminer complètement, ÉTEIGNEZ COMPLÈTEMENT la liseuse puis RALLUMEZ-LA, " +
+                        "rebranchez, puis relancez « Synchroniser ». Cette seconde passe réappliquera séries et " +
+                        "métadonnées de base sans modifier les EPUB.\n";
                 }
                 else if (metaResult is { FailedCount: 0, EpubUpdatedCount: 0 } && metaPlan.ActionableCount > 0)
                 {

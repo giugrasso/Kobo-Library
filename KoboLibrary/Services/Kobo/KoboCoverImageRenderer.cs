@@ -58,11 +58,20 @@ public static class KoboCoverImageRenderer
         return Math.Abs((double)width / height - target) <= target * tolerance;
     }
 
+    /// <summary>Résolution minimale de la couverture normalisée : la taille de
+    /// l'écran de la Clara BW (1072×1448) moins un pixel de marge en hauteur,
+    /// pour que la page `cover.xhtml` (max-width/max-height: 100 %) de Nickel
+    /// remplisse la vignette sans jamais réduire l'image sur fond noir.</summary>
+    public const int MinNormalizedWidth = 1072;
+    public const int MinNormalizedHeight = 1447;
+
     /// <summary>Normalise une couverture au rapport du cadre Kobo (355×479 par
     /// défaut) par RECADRAGE CENTRÉ (aucune déformation) : les couvertures plus
     /// étroites sont rognées en haut/bas, les plus larges sur les côtés. La
-    /// résolution maximale de la source est conservée. Kobo incruste ensuite
-    /// la couverture sans bandes noires.</summary>
+    /// résolution maximale de la source est conservée ; une image plus petite
+    /// que la résolution écran Kobo (1072×1447) est agrandie à cette taille
+    /// (sinon Nickel, qui n'agrandit pas l'image de cover.xhtml, l'affiche en
+    /// petit sur fond noir).</summary>
     public static byte[] NormalizeToFrame(byte[] sourceImageBytes,
         int frameWidth = 355, int frameHeight = 479, int quality = 90)
     {
@@ -89,12 +98,19 @@ public static class KoboCoverImageRenderer
             y = (srcH - cropH) / 2;
         }
 
-        BitmapSource cropped = cropW == srcW && cropH == srcH
+        BitmapSource result = cropW == srcW && cropH == srcH
             ? frame
             : new CroppedBitmap(frame, new Int32Rect(x, y, cropW, cropH));
 
+        if (cropW < MinNormalizedWidth || cropH < MinNormalizedHeight)
+        {
+            var targetW = (int)Math.Round(MinNormalizedHeight * targetAspect);
+            result = new TransformedBitmap(result,
+                new ScaleTransform((double)targetW / cropW, (double)MinNormalizedHeight / cropH));
+        }
+
         var encoder = new JpegBitmapEncoder { QualityLevel = quality };
-        encoder.Frames.Add(BitmapFrame.Create(cropped));
+        encoder.Frames.Add(BitmapFrame.Create(result));
         using var output = new MemoryStream();
         encoder.Save(output);
         return output.ToArray();

@@ -493,7 +493,10 @@ public sealed class KoboMetadataCoverSyncService
             var (width, height) = KoboCoverImageRenderer.ReadDimensions(chosen);
             if (width < 32 || height < 32)
                 return chosen;
-            if (KoboCoverImageRenderer.IsAspectRatio(chosen, 355, 479, 0.005))
+            var aspectOk = KoboCoverImageRenderer.IsAspectRatio(chosen, 355, 479, 0.005);
+            var bigEnough = width >= KoboCoverImageRenderer.MinNormalizedWidth &&
+                            height >= KoboCoverImageRenderer.MinNormalizedHeight;
+            if (aspectOk && bigEnough)
                 return chosen;
             return KoboCoverImageRenderer.NormalizeToFrame(chosen);
         }

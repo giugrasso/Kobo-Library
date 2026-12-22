@@ -216,20 +216,27 @@ séquence qui fonctionne sur la Clara BW :
    que des mises à jour de métadonnées de base (`epub=False`, `cover=False`) ;
    Series, SeriesNumber, SeriesNumberFloat et SeriesID sont réécrits **sans
    modifier les EPUB**, donc Kobo ne les réinitialise plus.
-4. Éjecter, rebrancher : les séries sont visibles (vérifié : `Dream Harbor`,
-   `Mariposa`, `La femme de ménage`, `Série Factice`). Un redémarrage complet
-   de la liseuse après la deuxième passe conserve les séries.
+4. **Éteindre complètement la liseuse puis la rallumer** avant la deuxième
+   synchronisation (un simple débranchement/rebranchement ne suffit pas :
+   Nickel garde son état en mémoire), rebrancher, puis lancer la deuxième
+   passe (base uniquement). Éjecter, rebrancher : les séries sont visibles
+   (vérifié : `Dream Harbor`, `Mariposa`, `La femme de ménage`). Un
+   redémarrage complet après la deuxième passe conserve les séries.
 
 ## Couvertures normalisées et rappel de seconde passe (23/12/2026)
 
 - **Normalisation des couvertures** : `KoboCoverImageRenderer.NormalizeToFrame`
   recadre la couverture par **recadrage centré** au rapport du cadre Kobo
-  (355×479 ≈ 0,741), sans déformation et en conservant la résolution de la
-  source ; la couverture existante de l'EPUB est utilisée si la couverture
-  locale est moins résolue (miniatures 128×198 ignorées). La couverture
-  normalisée est intégrée dans l'EPUB et les caches `.kobo-images` sont
-  réécrits remplis (sans bandes noires). Les images < 32 px ne sont pas
-  retraitées.
+  (355×479 ≈ 0,741), sans déformation, et **agrandit l'image à au moins
+  1072×1447** (résolution écran de la Clara BW) : Nickel génère la vignette en
+  rendant `cover.xhtml` (`max-width/max-height: 100 %`), qui **n'agrandit
+  jamais** une image plus petite que l'écran — d'où des couvertures affichées
+  en petit sur fond noir (observé : 380×513 → 127×170 dans la vignette, 1/3).
+  La couverture locale n'est retenue que si sa résolution est au moins égale à
+  la couverture existante (miniatures 128×198 ignorées) ; sinon la couverture
+  existante est normalisée. La couverture normalisée est intégrée dans l'EPUB
+  et les caches `.kobo-images` sont réécrits remplis. Les images < 32 px ne
+  sont pas retraitées.
 - **Rappel automatique de la seconde passe** : paramètre local
   `kobo_sync_second_pass_pending` (`SettingsRepository.KoboSyncSecondPassPending`).
   Dès qu'une synchronisation modifie un fichier/EPUB, le drapeau est posé et

@@ -341,8 +341,10 @@ public class KoboMetadataCoverSyncTests : IDisposable
 
         var meta = new EpubService().ReadMetadata(deviceEpubPath);
         var (w, h) = KoboCoverImageRenderer.ReadDimensions(meta.CoverImage!);
-        Assert.Equal(100, w);
-        Assert.Equal(135, h);
+        // Recadrage au format Kobo puis mise à l'échelle minimale écran Kobo
+        // (1072×1447) pour que cover.xhtml remplisse la vignette.
+        Assert.Equal(KoboCoverImageRenderer.MinNormalizedHeight, h);
+        Assert.True(w >= KoboCoverImageRenderer.MinNormalizedWidth, $"{w}x{h}");
         Assert.True(KoboCoverImageRenderer.IsAspectRatio(meta.CoverImage!, 355, 479), $"{w}x{h}");
     }
 
