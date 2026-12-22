@@ -201,6 +201,25 @@ cadre Kobo (355×479, rapport 0,741) — Kobo les incruste sur fond noir
 couvertures étroites (Dream Harbor, etc.) sont concernées ; les normaliser
 imposerait un recadrage/étirement de l'image de couverture.
 
+## Séquence en deux passes (validée le 22/12/2026)
+
+Nickel **réimporte** les EPUB modifiés à la connexion suivante et réinitialise
+alors `Series`, `SeriesNumber`, `SeriesNumberFloat` et `SeriesID` (il ne lit pas
+les séries dans les EPUB sideloadés, seulement Title/Attribution/etc.). La
+séquence qui fonctionne sur la Clara BW :
+
+1. Synchronisation complète (nouveaux fichiers + EPUB + base). Les séries sont
+   écrites en base mais seront réinitialisées par l'import Kobo.
+2. Éjecter, débrancher, **laisser Kobo importer/mettre à jour** (les livres
+   apparaissent, le livre factice est indexé avec sa couverture).
+3. Rebrancher puis **relancer la synchronisation** : le plan ne contient plus
+   que des mises à jour de métadonnées de base (`epub=False`, `cover=False`) ;
+   Series, SeriesNumber, SeriesNumberFloat et SeriesID sont réécrits **sans
+   modifier les EPUB**, donc Kobo ne les réinitialise plus.
+4. Éjecter, rebrancher : les séries sont visibles (vérifié : `Dream Harbor`,
+   `Mariposa`, `La femme de ménage`, `Série Factice`). Un redémarrage complet
+   de la liseuse après la deuxième passe conserve les séries.
+
 ## Limites et risques résiduels
 
 - `KoboReplacementWriter` reste le writer de remplacement contrôlé : les

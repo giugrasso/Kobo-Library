@@ -366,6 +366,18 @@ désactiver le nullable pour les faire disparaître.
   `Unknown` (table `content` absente) OU `Incompatible` (même une seule
   colonne utile manquante) = opération refusée, éléments manquants listés
   pour le rapport. Ne pas assouplir sans décision explicite.
+- Kobo — séquence en DEUX PASSES obligatoire pour les métadonnées/séries
+  (validé sur Clara BW le 22/12/2026) : Nickel réimporte les EPUB modifiés à
+  la connexion suivante et **réinitialise** `Series`, `SeriesNumber`,
+  `SeriesNumberFloat` et `SeriesID` (il ne lit pas les séries dans les EPUB
+  sideloadés ; Title/Attribution/etc. proviennent de l'OPF). Après l'import
+  Kobo, relancer la synchronisation : le plan ne contient plus que des
+  métadonnées de base (`epub=False`, `cover=False`) et écrit `SeriesID`
+  (= nom de la série) sans toucher aux EPUB — les séries sont alors visibles
+  et persistent après rebranchement/redémarrage. Vérifié aussi : un EPUB
+  réécrit avec `<opf:metadata>`/`<opf:meta>` (préfixe ajouté par le
+  sérialiseur XML) n'était pas indexé par Nickel — normaliser l'OPF supprime
+  le préfixe `opf:` des balises.
 - Kobo — synchronisation métadonnées/couverture : ne jamais réactiver
   l'écriture WAL directe (`KoboContentWriter`/`OpenForWrite`) qui a corrompu la
   base le 19/12/2026 ; passer par `KoboReplacementWriter` (base),
