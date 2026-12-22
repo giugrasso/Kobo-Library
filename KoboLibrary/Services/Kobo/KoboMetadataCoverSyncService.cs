@@ -173,23 +173,22 @@ public sealed class KoboMetadataCoverSyncService
             }
 
             var coverBytes = ReadLocalCover(book);
-            var localCoverUsable = coverBytes is not null && ShouldUseLocalCover(current.CoverImage, coverBytes);
-            if (coverBytes is not null && !localCoverUsable && !CoverBytesDiffer(current.CoverImage, coverBytes))
-                localCoverUsable = true; // identique : rien à changer, pas de dégradation
-            if (coverBytes is not null && !localCoverUsable)
+            if (coverBytes is not null && current.CoverImage is { Length: > 0 } existingCover &&
+                !IsHigherOrEqualResolution(coverBytes, existingCover))
             {
                 details.Add("couverture locale moins résolue que celle de l'EPUB — couverture existante conservée");
                 warnings.Add($"« {book.Title} » : couverture locale moins résolue que celle de l'EPUB — couverture existante conservée.");
             }
+            var desiredCover = ComputeDesiredCover(book, current.CoverImage);
             var embeddedMetadataDiffers = EpubMetadataDiffers(current, book, out var epubDiff);
-            var embeddedCoverDiffers = localCoverUsable && CoverBytesDiffer(current.CoverImage, coverBytes!);
+            var embeddedCoverDiffers = desiredCover is not null && CoverBytesDiffer(current.CoverImage, desiredCover);
             var epubDiffers = embeddedMetadataDiffers || embeddedCoverDiffers;
             var coverDiffers = embeddedCoverDiffers;
 
             if (epubDiff.Length > 0)
                 details.Add("EPUB : " + epubDiff);
             if (embeddedCoverDiffers)
-                details.Add("couverture intégrée différente (locale retenue)");
+                details.Add("couverture intégrée différente ou à normaliser au format Kobo (recadrage centré)");
 
             if (!metadataDiffers && !epubDiffers && !coverDiffers)
                 continue;
@@ -232,11 +231,25 @@ public sealed class KoboMetadataCoverSyncService
         var success = true;
         var book = entry.Book;
         var coverBytes = ReadLocalCover(book);
+        byte[]? desiredCover = null;
+        if (entry.CoverDiffers || entry.EpubDiffers)
+        {
+            try
+            {
+                var currentMeta = _epubReader.ReadMetadata(entry.DeviceFilePath);
+                desiredCover = ComputeDesiredCover(book, currentMeta.CoverImage);
+            }
+            catch (Exception ex) when (ex is EpubFormatException or IOException or UnauthorizedAccessException
+                or InvalidDataException)
+            {
+                desiredCover = coverBytes; // repli : couverture locale brute
+            }
+        }
 
         // 1 — Fichier EPUB de la liseuse : métadonnées OPF + couverture
-        // intégrée uniquement si elle a été retenue (jamais dégrader avec une
-        // couverture locale moins résolue).
-        var coverToWrite = entry.CoverDiffers ? coverBytes : null;
+        // normalisée (recadrage centré au format Kobo) uniquement si elle a été
+        // retenue (jamais dégrader avec une couverture locale moins résolue).
+        var coverToWrite = entry.CoverDiffers ? (desiredCover ?? coverBytes) : null;
         if (entry.EpubDiffers)
         {
             var error = ReplaceDeviceEpub(entry.DeviceFilePath, book, coverToWrite);
@@ -253,10 +266,10 @@ public sealed class KoboMetadataCoverSyncService
         }
 
         // 2 — Caches de couverture Kobo (JPEG). Même si l'EPUB a échoué, une
-        // couverture locale disponible peut encore rafraîchir l'affichage.
-        if (coverBytes is not null && entry.CoverDiffers && !string.IsNullOrEmpty(entry.ImageId))
+        // couverture disponible peut encore rafraîchir l'affichage.
+        if (coverToWrite is not null && entry.CoverDiffers && !string.IsNullOrEmpty(entry.ImageId))
         {
-            var cacheError = UpdateCoverCache(device, entry.ImageId, coverBytes, out var cacheCount);
+            var cacheError = UpdateCoverCache(device, entry.ImageId, coverToWrite, out var cacheCount);
             if (cacheError is null && cacheCount > 0)
             {
                 coverUpdated = true;
@@ -271,7 +284,7 @@ public sealed class KoboMetadataCoverSyncService
                 notes.Add("aucun cache de couverture trouvé pour ce livre");
             }
         }
-        else if (coverBytes is not null && entry.CoverDiffers && string.IsNullOrEmpty(entry.ImageId))
+        else if (coverToWrite is not null && entry.CoverDiffers && string.IsNullOrEmpty(entry.ImageId))
         {
             notes.Add("cache de couverture non mis à jour : ImageId inconnu");
         }
@@ -323,11 +336,10 @@ public sealed class KoboMetadataCoverSyncService
             try
             {
                 var current = _epubReader.ReadMetadata(item.DestinationPath);
-                var coverBytes = ReadLocalCover(item.Book);
                 var metadataDiffers = EpubMetadataDiffers(current, item.Book, out var diff);
-                var useLocalCover = coverBytes is not null && ShouldUseLocalCover(current.CoverImage, coverBytes);
-                var coverDiffers = useLocalCover && CoverBytesDiffer(current.CoverImage, coverBytes!);
-                var coverToWrite = coverDiffers ? coverBytes : null;
+                var desiredCover = ComputeDesiredCover(item.Book, current.CoverImage);
+                var coverDiffers = desiredCover is not null && CoverBytesDiffer(current.CoverImage, desiredCover);
+                var coverToWrite = coverDiffers ? desiredCover : null;
                 if (metadataDiffers || coverDiffers)
                 {
                     var error = ReplaceNewEpub(item.DestinationPath, item.Book, coverToWrite);
@@ -439,30 +451,56 @@ public sealed class KoboMetadataCoverSyncService
     /// résolution (aire en pixels) est au moins égale : les couvertures
     /// téléchargées de certains fournisseurs sont de petites miniatures
     /// (ex. 128×198) qui dégraderaient la couverture d'origine haute
-    /// résolution et s'affichent mal (agrandies sur fond noir).</summary>
-    private static bool ShouldUseLocalCover(byte[]? existingCover, byte[] localCover)
+    /// résolution.</summary>
+    private static bool IsHigherOrEqualResolution(byte[] candidate, byte[] existing)
     {
-        int localWidth, localHeight;
         try
         {
-            (localWidth, localHeight) = KoboCoverImageRenderer.ReadDimensions(localCover);
+            var (candidateWidth, candidateHeight) = KoboCoverImageRenderer.ReadDimensions(candidate);
+            var (existingWidth, existingHeight) = KoboCoverImageRenderer.ReadDimensions(existing);
+            return (long)candidateWidth * candidateHeight >= (long)existingWidth * existingHeight;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
             or NotSupportedException or InvalidOperationException or ArgumentException or FormatException)
         {
             return false;
         }
-        if (existingCover is null || existingCover.Length == 0)
-            return true;
+    }
+
+    /// <summary>Couverture à intégrer sur la liseuse : la couverture locale si
+    /// sa résolution est au moins égale à la couverture existante (sinon la
+    /// couverture existante conservée), puis normalisée au rapport du cadre
+    /// Kobo (355×479, recadrage centré) pour qu'elle remplisse la vignette sans
+    /// bandes noires. Retourne null si aucune couverture n'est disponible.
+    /// Les images de moins de 32 px (tests, miniatures) ne sont pas
+    /// retraitées.</summary>
+    private static byte[]? ComputeDesiredCover(Book book, byte[]? existingCover)
+    {
+        var local = ReadLocalCover(book);
+        byte[]? chosen = null;
+        if (local is not null)
+        {
+            if (existingCover is null || existingCover.Length == 0 ||
+                IsHigherOrEqualResolution(local, existingCover))
+                chosen = local;
+        }
+        chosen ??= existingCover;
+        if (chosen is null || chosen.Length == 0)
+            return null;
+
         try
         {
-            var (existingWidth, existingHeight) = KoboCoverImageRenderer.ReadDimensions(existingCover);
-            return (long)localWidth * localHeight >= (long)existingWidth * existingHeight;
+            var (width, height) = KoboCoverImageRenderer.ReadDimensions(chosen);
+            if (width < 32 || height < 32)
+                return chosen;
+            if (KoboCoverImageRenderer.IsAspectRatio(chosen, 355, 479, 0.005))
+                return chosen;
+            return KoboCoverImageRenderer.NormalizeToFrame(chosen);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
             or NotSupportedException or InvalidOperationException or ArgumentException or FormatException)
         {
-            return true; // couverture existante illisible : la couverture locale valide la remplace
+            return chosen;
         }
     }
 

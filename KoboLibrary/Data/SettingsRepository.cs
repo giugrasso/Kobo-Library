@@ -16,6 +16,12 @@ public sealed class SettingsRepository
     /// qui y apparaît est importé automatiquement (import de dossier).</summary>
     public const string WatchFolder = "watch_folder";
 
+    /// <summary>Drapeau persistant : une synchronisation Kobo a modifié des
+    /// fichiers/EPUB ; après l'import Nickel (débrancher, attendre, rebrancher),
+    /// une seconde synchronisation « base uniquement » est nécessaire pour
+    /// réappliquer les séries (SeriesID etc.) que Nickel réinitialise.</summary>
+    public const string KoboSyncSecondPassPending = "kobo_sync_second_pass_pending";
+
     private readonly LibraryDatabase _database;
 
     public SettingsRepository(LibraryDatabase database)

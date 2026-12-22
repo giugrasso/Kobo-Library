@@ -220,6 +220,31 @@ séquence qui fonctionne sur la Clara BW :
    `Mariposa`, `La femme de ménage`, `Série Factice`). Un redémarrage complet
    de la liseuse après la deuxième passe conserve les séries.
 
+## Couvertures normalisées et rappel de seconde passe (23/12/2026)
+
+- **Normalisation des couvertures** : `KoboCoverImageRenderer.NormalizeToFrame`
+  recadre la couverture par **recadrage centré** au rapport du cadre Kobo
+  (355×479 ≈ 0,741), sans déformation et en conservant la résolution de la
+  source ; la couverture existante de l'EPUB est utilisée si la couverture
+  locale est moins résolue (miniatures 128×198 ignorées). La couverture
+  normalisée est intégrée dans l'EPUB et les caches `.kobo-images` sont
+  réécrits remplis (sans bandes noires). Les images < 32 px ne sont pas
+  retraitées.
+- **Rappel automatique de la seconde passe** : paramètre local
+  `kobo_sync_second_pass_pending` (`SettingsRepository.KoboSyncSecondPassPending`).
+  Dès qu'une synchronisation modifie un fichier/EPUB, le drapeau est posé et
+  la fenêtre Kobo affiche « ⚠ UNE SECONDE PASSE EST REQUISE… » ; après l'import
+  Nickel et rebranchement, la synchronisation suivante ne contient que des
+  métadonnées de base (`epub=False`, `cover=False`), réapplique les séries et
+  efface le drapeau. Le récapitulatif distingue « mise à jour base uniquement
+  — pas de réimport Kobo ».
+- **Livre factice** supprimé de la liseuse le 23/12/2026 : 57 lignes `content`
+  (dont chapitres) et 56 `volume_shortcovers` supprimées sur copie de travail,
+  intégrité ok, remplacement contrôlé, fichier EPUB + 3 caches `.parsed`
+  supprimés. Les 17 couvertures ont été normalisées (17 EPUB + 13 caches
+  réécrits ; 4 livres sans cache seront régénérés par Nickel à l'import).
+  Suite : **361 tests réussis / 361**.
+
 ## Limites et risques résiduels
 
 - `KoboReplacementWriter` reste le writer de remplacement contrôlé : les

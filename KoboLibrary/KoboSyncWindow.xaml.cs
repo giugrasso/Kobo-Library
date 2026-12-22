@@ -385,10 +385,27 @@ public partial class KoboSyncWindow : Window
         {
             var text = await Task.Run(() =>
             {
+                var secondPassPending = false;
+                try
+                {
+                    secondPassPending =
+                        _library.Settings.Get(SettingsRepository.KoboSyncSecondPassPending) == "1";
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                    or Microsoft.Data.Sqlite.SqliteException)
+                {
+                    // Réglage local indisponible : pas de rappel.
+                }
+                var pendingPrefix = secondPassPending
+                    ? "⚠ UNE SECONDE PASSE EST REQUISE : des fichiers/EPUB ont été modifiés. Débranchez la liseuse, " +
+                      "laissez l'import Nickel se terminer, rebranchez, puis relancez « Synchroniser » pour réappliquer " +
+                      "séries et métadonnées de base (aucun EPUB ne sera modifié).\n"
+                    : "";
                 var localBooks = _library.Books.GetAll();
                 if (catalog is null)
                 {
-                    return $"Livres locaux : {localBooks.Count} · Sélection : {selectedCount} livre(s). " +
+                    return pendingPrefix +
+                           $"Livres locaux : {localBooks.Count} · Sélection : {selectedCount} livre(s). " +
                            "Catalogue physique de la liseuse non chargé — lancez « Diagnostic + import » puis choisissez une synchronisation.";
                 }
                 var plan = BuildPlan(localBooks, catalog, device);
@@ -396,7 +413,7 @@ public partial class KoboSyncWindow : Window
                     .Select(m => Path.GetFullPath(m.PhysicalBook.FullPath))
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .Count();
-                return
+                return pendingPrefix +
                     $"Livres locaux : {localBooks.Count} · Livres physiquement présents sur la Kobo : {catalog.PhysicalCount} " +
                     $"(fichiers réels hors .kobo ; indexés dans la base Kobo / reconnus Nickel : {indexedPhysicalCount} · " +
                     $"non indexés, intégration Nickel non encore constatée : {catalog.UnindexedCount})\n" +
@@ -528,6 +545,16 @@ public partial class KoboSyncWindow : Window
         if (metaPlan.Warnings.Count > 0)
             recap += "\n\nAvertissements : " + string.Join(" ; ", metaPlan.Warnings);
 
+        var metadataOnlyPass = plan.NewCount == 0 && metaPlan.EpubUpdateCount == 0 &&
+                               metaPlan.CoverUpdateCount == 0 && metaPlan.MetadataUpdateCount > 0;
+        if (metadataOnlyPass)
+            recap += "\n\nType : mise à jour des métadonnées de la base Kobo uniquement " +
+                     "(séries/auteurs) — aucun fichier ni EPUB modifié, donc pas de réimport Kobo.";
+        else if (plan.NewCount > 0 || metaPlan.EpubUpdateCount > 0 || metaPlan.CoverUpdateCount > 0)
+            recap += "\n\nAprès cette synchronisation : débranchez la liseuse, laissez l'import Nickel se terminer, " +
+                     "rebranchez puis relancez « Synchroniser » une seconde fois (mise à jour base uniquement) " +
+                     "pour réappliquer séries et métadonnées de base que Nickel réinitialise.";
+
         if (plan.NewCount == 0 && metaPlan.ActionableCount == 0)
         {
             SyncSummaryText.Text = recap;
@@ -551,9 +578,13 @@ public partial class KoboSyncWindow : Window
         try
         {
             KoboFileSyncResult? fileResult = null;
+            KoboMetadataSyncResult? metaResult = null;
+            var epubChangedCount = 0;
             if (plan.NewCount > 0)
             {
                 fileResult = await Task.Run(() => _sync.SynchronizeBooks(plan, device, progress));
+                if (fileResult.CopiedCount > 0)
+                    epubChangedCount += fileResult.CopiedCount;
                 var summary = fileResult.FailedCount == 0
                     ? $"Copie terminée : {fileResult.CopiedCount} fichier(s) copié(s) et vérifié(s) (taille + SHA-256), aucun échec. " +
                       "Intégration Nickel non encore constatée — déconnectez/rebranchez la liseuse puis relancez « Diagnostic + import »."
@@ -575,6 +606,8 @@ public partial class KoboSyncWindow : Window
                 // EPUB avant le scan Nickel (aucune base/cache à ce stade).
                 var embedItems = fileResult.Items;
                 var embedResult = await Task.Run(() => _sync.EmbedMetadataInNewFiles(embedItems));
+                if (embedResult.EpubUpdatedCount > 0)
+                    epubChangedCount += embedResult.EpubUpdatedCount;
                 if (embedResult.Items.Count > 0)
                 {
                     SyncResultText.Text +=
@@ -599,8 +632,10 @@ public partial class KoboSyncWindow : Window
                     SyncProgressBar.Value = p.Total == 0 ? 0 : p.Index * 100.0 / p.Total;
                     SyncResultText.Text += $"{p.Index}/{p.Total} « {p.Title} » — {p.Status}\n";
                 });
-                var metaResult = await Task.Run(() =>
+                metaResult = await Task.Run(() =>
                     _sync.SynchronizeMetadataAndCovers(device, metaPlan, metaProgress));
+                if (metaResult.EpubUpdatedCount > 0)
+                    epubChangedCount += metaResult.EpubUpdatedCount;
                 SyncResultText.Text +=
                     $"Métadonnées/couvertures : {metaResult.SuccessCount} livre(s) traité(s) — " +
                     $"{metaResult.MetadataUpdatedCount} base Kobo, {metaResult.EpubUpdatedCount} EPUB, " +
@@ -608,6 +643,33 @@ public partial class KoboSyncWindow : Window
                 foreach (var item in metaResult.Items)
                     SyncResultText.Text +=
                         $"  {(item.Success ? "✓" : "✗")} « {item.Title} » — {item.Message}\n";
+            }
+
+            // Drapeau de seconde passe : une modification d'EPUB/fichier déclenche
+            // un réimport Nickel qui réinitialise les séries (SeriesID etc.) ;
+            // la seconde synchronisation (base uniquement) les réapplique.
+            try
+            {
+                if (epubChangedCount > 0)
+                {
+                    _library.Settings.Set(SettingsRepository.KoboSyncSecondPassPending, "1");
+                    SyncResultText.Text +=
+                        "\n⚠ IMPORTANT — Des fichiers/EPUB ont été modifiés : débranchez la liseuse, laissez " +
+                        "l'import Nickel se terminer complètement, rebranchez, puis relancez « Synchroniser ». " +
+                        "Cette seconde passe réappliquera séries et métadonnées de base sans modifier les EPUB.\n";
+                }
+                else if (metaResult is { FailedCount: 0, EpubUpdatedCount: 0 } && metaPlan.ActionableCount > 0)
+                {
+                    _library.Settings.Delete(SettingsRepository.KoboSyncSecondPassPending);
+                    SyncResultText.Text +=
+                        "\n✓ Seconde passe effectuée (base uniquement) : les séries et métadonnées de base sont " +
+                        "réappliquées sans réimport Nickel.\n";
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                or Microsoft.Data.Sqlite.SqliteException)
+            {
+                // Réglage local indisponible : le rappel affiché dans le résultat suffit.
             }
 
             // Relecture indépendante immédiate du volume (lecture seule) pour

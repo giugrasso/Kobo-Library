@@ -288,6 +288,65 @@ public class KoboMetadataCoverSyncTests : IDisposable
     }
 
     [Fact]
+    public void CouvertureEtroiteEstRecadreeAuFormatKobo()
+    {
+        // Couverture 100×160 (rapport 0,625) plus étroite que le cadre Kobo
+        // (355×479 ≈ 0,741) : elle doit être recadrée (100×135) et remplacée.
+        var oldCover = KoboCoverImageRenderer.RenderJpeg(OldPng, 100, 160, false);
+        var deviceBytes = EpubBuilder.Build(opfContent: """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
+              <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+                <dc:identifier id="uid">urn:uuid:meta-cover-aspect</dc:identifier>
+                <dc:title>Titre</dc:title>
+                <dc:creator>Auteur</dc:creator>
+                <dc:language>fr</dc:language>
+              </metadata>
+              <manifest>
+                <item id="coverimage" href="cover.jpg" media-type="image/jpeg" properties="cover-image"/>
+              </manifest>
+              <spine/>
+            </package>
+            """, extraEntries: zip => EpubBuilder.AddBinaryEntry(zip, "OEBPS/cover.jpg", oldCover));
+
+        var builder = new KoboDatabaseBuilder();
+        _disposables.Add(builder);
+        const string contentId = "file:///mnt/onboard/KoboLibrary/Auteur/Titre/Titre.epub";
+        builder.AddBook(contentId, "Titre", "Auteur", createLocalFile: false);
+        var device = builder.Build();
+        var deviceEpubPath = Path.Combine(builder.DeviceDirectory, "KoboLibrary", "Auteur", "Titre", "Titre.epub");
+        Directory.CreateDirectory(Path.GetDirectoryName(deviceEpubPath)!);
+        File.WriteAllBytes(deviceEpubPath, deviceBytes);
+
+        var connections = new KoboConnectionManager();
+        var schema = new KoboDatabaseInspector(connections).Inspect(device);
+        var catalog = new KoboCatalogService(connections).ReadCatalog(device, schema);
+        var localCoverPath = Path.Combine(_root, "cover-100x160.jpg");
+        File.WriteAllBytes(localCoverPath, oldCover);
+        var book = new Book
+        {
+            Id = 3, Title = "Titre", Author = "Auteur",
+            CoverPath = localCoverPath, KoboContentId = contentId, FilePath = localCoverPath,
+        };
+        var service = new KoboMetadataCoverSyncService(connections, new FakeReplacementWriter(),
+            new KoboBackupService(connections, Path.Combine(_root, "backups-aspect")));
+
+        var plan = service.BuildPlan(device, [book], catalog);
+        var entry = Assert.Single(plan.Entries);
+        Assert.True(entry.CoverDiffers);
+        Assert.True(entry.EpubDiffers);
+
+        var result = service.Apply(device, plan);
+        Assert.True(Assert.Single(result.Items).Success);
+
+        var meta = new EpubService().ReadMetadata(deviceEpubPath);
+        var (w, h) = KoboCoverImageRenderer.ReadDimensions(meta.CoverImage!);
+        Assert.Equal(100, w);
+        Assert.Equal(135, h);
+        Assert.True(KoboCoverImageRenderer.IsAspectRatio(meta.CoverImage!, 355, 479), $"{w}x{h}");
+    }
+
+    [Fact]
     public void ReplacementWriterMetAJourSeriesNumberFloat()
     {
         var builder = new KoboDatabaseBuilder();
